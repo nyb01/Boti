@@ -246,60 +246,31 @@ class BotiRepository(
         action: AgentCommandAction,
         targetTaskId: String? = null
     ): Result<String> {
-        val path = "users/$userId/agents/${agent.id}/commands"
         return try {
-            val uid = requireUserId(userId)
-            val corrId = BotMessageValidator.newCorrelationId()
-            val idemKey = BotMessageValidator.newIdempotencyKey()
-            val agentRef = db.collection("users").document(uid).collection("agents").document(agent.id)
-
-            // Record immutable PENDING command intent
-            val cmdRef = agentRef.collection("commands").document()
-            cmdRef.set(
-                buildMap {
-                    put("userId", uid)
-                    put("agentId", agent.id)
-                    put("action", action.name)
-                    put("status", "PENDING")
-                    put("correlationId", corrId)
-                    put("idempotencyKey", idemKey)
-                    if (!targetTaskId.isNullOrBlank()) put("targetTaskId", targetTaskId.take(128))
-                    put("createdAt", FieldValue.serverTimestamp())
-                }
-            ).await()
-
-            // Update requestedState ONLY (authoritative lifecycleState remains locked to backend)
-            if (action != AgentCommandAction.CANCEL_TASK) {
-                agentRef.update(
-                    mapOf(
-                        "requestedState" to action.name,
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                ).await()
+            requireUserId(userId)
+            if (!backendClient.isConfigured) {
+                return Result.failure(IllegalStateException("Backend is required for agent commands; direct Firestore fallback is disabled."))
             }
-
-            // Forward to backend control plane when configured
-            if (backendClient.isConfigured) {
-                val idToken = fetchIdTokenOrNull()
-                    ?: return Result.failure(IllegalStateException("Missing auth token for backend command."))
-                val payload = JSONObject().apply {
-                    put("action", action.name)
-                    if (!targetTaskId.isNullOrBlank()) put("targetTaskId", targetTaskId)
-                }
-                val apiRes = backendClient.postJson(
-                    path = "/v1/agents/${agent.id}/commands",
-                    idToken = idToken,
-                    payload = payload,
-                    idempotencyKey = idemKey
-                )
-                if (apiRes.isFailure) return apiRes.map { cmdRef.id }
+            val idToken = fetchIdTokenOrNull()
+                ?: return Result.failure(IllegalStateException("Missing auth token for backend command."))
+            val idempotencyKey = BotMessageValidator.newIdempotencyKey()
+            val payload = JSONObject().apply {
+                put("action", action.name)
+                if (!targetTaskId.isNullOrBlank()) put("targetTaskId", targetTaskId.take(128))
             }
-
-            Result.success(cmdRef.id)
+            backendClient.postJson(
+                path = "/v1/agents/\${agent.id}/commands",
+                idToken = idToken,
+                payload = payload,
+                idempotencyKey = idempotencyKey
+            ).map { apiResponse ->
+                JSONObject(apiResponse.body).optJSONObject("command")?.optString("id")
+                    ?.takeIf { it.isNotBlank() }
+                    ?: throw IllegalStateException("Backend response did not contain a command ID.")
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.CREATE, path)
             Result.failure(e)
         }
     }
