@@ -418,66 +418,36 @@ class BotiRepository(
         correlationId: String = BotMessageValidator.newCorrelationId(),
         idempotencyKey: String = BotMessageValidator.newIdempotencyKey()
     ): Result<String> {
-        var path = "users/$userId/agents/${agent.id}/tasks"
         return try {
-            val uid = requireUserId(userId)
+            requireUserId(userId)
             val cleanTitle = title.trim().take(120).ifBlank { "Task" }
             val cleanPrompt = promptInput.trim().take(4000)
             require(cleanPrompt.length >= 2) { "Task prompt must be at least 2 characters." }
-
-            if (backendClient.isConfigured) {
-                val idToken = fetchIdTokenOrNull()
-                    ?: return Result.failure(IllegalStateException("Missing auth token for backend task enqueue."))
-                val payload = JSONObject().apply {
-                    put("title", cleanTitle)
-                    put("promptInput", cleanPrompt)
-                    put("priority", priority.coerceIn(1, 10))
-                    put("idempotencyKey", idempotencyKey)
-                }
-                val res = backendClient.postJson(
-                    path = "/v1/agents/${agent.id}/tasks",
-                    idToken = idToken,
-                    payload = payload,
-                    idempotencyKey = idempotencyKey
-                )
-                return res.map { apiResp ->
-                    val json = JSONObject(apiResp.body)
-                    json.optJSONObject("task")?.optString("id").orEmpty().ifBlank { idempotencyKey }
-                }
+            if (!backendClient.isConfigured) {
+                return Result.failure(IllegalStateException("Backend is required for task execution; Firestore queue fallback is disabled."))
             }
-
-            val ref = db.collection("users").document(uid).collection("agents").document(agent.id)
-                .collection("tasks").document()
-            path = ref.path
-            ref.set(
-                mapOf(
-                    "userId" to uid,
-                    "agentId" to agent.id,
-                    "title" to cleanTitle,
-                    "promptInput" to cleanPrompt,
-                    "status" to AgentTaskStatus.QUEUED.name,
-                    "priority" to priority.coerceIn(1, 10).toLong(),
-                    "planSummary" to "",
-                    "resultOutput" to "",
-                    "errorMessage" to "",
-                    "retryCount" to 0L,
-                    "maxRetries" to agent.maxRetries.coerceIn(0L, 5L),
-                    "measuredLatencyMs" to 0L,
-                    "estimatedTokens" to 0L,
-                    "assignedWorkerId" to "",
-                    "leaseExpiresAt" to null,
-                    "correlationId" to correlationId,
-                    "idempotencyKey" to idempotencyKey,
-                    "measurementSource" to "PENDING_WORKER",
-                    "createdAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
-            Result.success(ref.id)
+            val idToken = fetchIdTokenOrNull()
+                ?: return Result.failure(IllegalStateException("Missing auth token for backend task enqueue."))
+            val payload = JSONObject().apply {
+                put("title", cleanTitle)
+                put("promptInput", cleanPrompt)
+                put("priority", priority.coerceIn(1, 10))
+                put("idempotencyKey", idempotencyKey)
+                put("correlationId", correlationId)
+            }
+            backendClient.postJson(
+                path = "/v1/agents/\${agent.id}/tasks",
+                idToken = idToken,
+                payload = payload,
+                idempotencyKey = idempotencyKey
+            ).map { apiResponse ->
+                JSONObject(apiResponse.body).optJSONObject("task")?.optString("id")
+                    ?.takeIf { it.isNotBlank() }
+                    ?: throw IllegalStateException("Backend response did not contain a task ID.")
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.CREATE, path)
             Result.failure(e)
         }
     }
