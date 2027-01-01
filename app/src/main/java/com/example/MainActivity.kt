@@ -366,7 +366,9 @@ private fun AuthenticatedWorkspace(
                                     viewModel.deleteAgent(inspectedAgent) {
                                         inspectedAgentId = null
                                     }
-                                }
+                                },
+                                onDecryptMemory = viewModel::decryptMemoryEntry,
+                                onMigrateMemory = viewModel::migrateLegacyMemoryEntry
                             )
 
                             inspectedFleet != null -> FleetDetailScreen(

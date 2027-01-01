@@ -6,6 +6,29 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
+    // Backend-only operational collections (Admin SDK bypasses rules; clients are always denied)
+    match /workers/{workerId} {
+      allow read, write: if false;
+    }
+    match /taskQueue/{queueId} {
+      allow read, write: if false;
+    }
+    match /deadLetterQueue/{dlqId} {
+      allow read, write: if false;
+    }
+    match /quotas/{tenantId} {
+      allow read, write: if false;
+    }
+    match /telemetry/{metricId} {
+      allow read, write: if false;
+    }
+    match /idempotencyKeys/{keyId} {
+      allow read, write: if false;
+    }
+    match /systemAuditLogs/{logId} {
+      allow read, write: if false;
+    }
+
     function isSignedIn() {
       return request.auth != null;
     }
@@ -24,10 +47,6 @@ service cloud.firestore {
 
     function existing() {
       return resource.data;
-    }
-
-    function isValidPlan(plan) {
-      return plan in ['FREE', 'STARTER', 'PRO', 'BUSINESS', 'ENTERPRISE'];
     }
 
     function isValidRegion(region) {
@@ -62,32 +81,15 @@ service cloud.firestore {
       return action in ['CREATED', 'ACTIVATED', 'PAUSED', 'UPDATED', 'ARCHIVED', 'EXPORTED', 'AI_GENERATED'];
     }
 
-    function isValidAgentLifecycle(state) {
-      return state in [
-        'CREATED', 'CONFIGURED', 'VALIDATING', 'READY',
-        'STARTING', 'RUNNING', 'IDLE', 'PAUSED',
-        'STOPPING', 'STOPPED', 'FAILED', 'RECOVERING', 'TERMINATED'
-      ];
+    function isValidRequestedState(state) {
+      return state in ['NONE', 'START', 'PAUSE', 'RESUME', 'STOP', 'DELETE'];
     }
 
-    function isValidLifecycleTransition(fromState, toState) {
-      return fromState == toState ||
-        (fromState == 'CREATED' && toState in ['CONFIGURED', 'TERMINATED']) ||
-        (fromState == 'CONFIGURED' && toState in ['VALIDATING', 'PAUSED', 'TERMINATED']) ||
-        (fromState == 'VALIDATING' && toState in ['READY', 'FAILED', 'CONFIGURED', 'TERMINATED']) ||
-        (fromState == 'READY' && toState in ['STARTING', 'CONFIGURED', 'PAUSED', 'TERMINATED']) ||
-        (fromState == 'STARTING' && toState in ['RUNNING', 'FAILED', 'STOPPING']) ||
-        (fromState == 'RUNNING' && toState in ['IDLE', 'PAUSED', 'STOPPING', 'FAILED']) ||
-        (fromState == 'IDLE' && toState in ['RUNNING', 'PAUSED', 'STOPPING', 'TERMINATED']) ||
-        (fromState == 'PAUSED' && toState in ['READY', 'STARTING', 'STOPPING', 'CONFIGURED', 'TERMINATED']) ||
-        (fromState == 'STOPPING' && toState in ['STOPPED', 'FAILED']) ||
-        (fromState == 'STOPPED' && toState in ['READY', 'STARTING', 'CONFIGURED', 'TERMINATED']) ||
-        (fromState == 'FAILED' && toState in ['RECOVERING', 'STOPPED', 'CONFIGURED', 'TERMINATED']) ||
-        (fromState == 'RECOVERING' && toState in ['READY', 'RUNNING', 'FAILED', 'STOPPED']);
+    function isValidCommandAction(action) {
+      return action in ['START', 'PAUSE', 'RESUME', 'STOP', 'DELETE', 'CANCEL_TASK'];
     }
 
     function isValidSubscriberProfileCreate(data, userId) {
-      // Clients must start on least-privilege FREE plan; billing/quota/roles are backend-managed.
       return data.userId == userId &&
         data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
         (!('email' in data) || (data.email is string && data.email.size() <= 160)) &&
@@ -105,9 +107,6 @@ service cloud.firestore {
       return data.userId == userId &&
         data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
         (!('email' in data) || (data.email is string && data.email.size() <= 160)) &&
-        isValidPlan(data.plan) &&
-        data.monthlyBotQuota is int && data.monthlyBotQuota >= 0 &&
-        data.totalBotsGenerated is int && data.totalBotsGenerated >= 0 &&
         isValidRegion(data.defaultRegion) &&
         (!('preferredTheme' in data) || isValidTheme(data.preferredTheme)) &&
         (!('preferredLanguage' in data) || isValidLanguage(data.preferredLanguage)) &&
@@ -115,7 +114,7 @@ service cloud.firestore {
         data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
-    function isValidAutonomousAgent(data, userId) {
+    function isValidAutonomousAgentFields(data, userId) {
       return data.userId == userId &&
         data.name is string && data.name.size() >= 2 && data.name.size() <= 80 &&
         data.description is string && data.description.size() <= 500 &&
@@ -151,51 +150,65 @@ service cloud.firestore {
         data.storageLimitMb is int && data.storageLimitMb >= 10 && data.storageLimitMb <= 1024 &&
         data.networkPolicy in ['AI_GATEWAY_ONLY', 'RESTRICTED_ALLOWLIST', 'NONE'] &&
         data.riskLevel in ['LOW', 'MEDIUM', 'HIGH'] &&
-        isValidAgentLifecycle(data.lifecycleState) &&
-        data.runtimeSource in ['CLIENT_AI_LOGIC', 'BACKEND_WORKER_REQUIRED'] &&
-        data.runtimeVersion is string && data.runtimeVersion.size() >= 1 && data.runtimeVersion.size() <= 32 &&
+        (!('requestedState' in data) || isValidRequestedState(data.requestedState)) &&
         isValidRegion(data.region) &&
-        data.tasksCompleted is int && data.tasksCompleted >= 0 &&
-        data.failedTasks is int && data.failedTasks >= 0 &&
-        data.tokensUsed is int && data.tokensUsed >= 0 &&
-        data.lastLatencyMs is int && data.lastLatencyMs >= 0 && data.lastLatencyMs <= 300000 &&
         data.createdAt is timestamp && data.createdAt <= request.time &&
         data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
-    function isValidMemoryEntry(data, userId, agentId) {
+    function isValidMemoryCreate(data, userId, agentId) {
+      // New writes from Android clients MUST use versioned AES-256-GCM envelope ("ENC:v1:<base64>").
       return data.userId == userId &&
         data.agentId == agentId &&
         data.namespace in ['CONVERSATION', 'TASK', 'KNOWLEDGE', 'STRUCTURED'] &&
         data.key is string && data.key.size() >= 1 && data.key.size() <= 100 &&
-        data.content is string && data.content.size() >= 1 && data.content.size() <= 4000 &&
-        data.version is int && data.version >= 1 &&
+        data.content is string && data.content.size() >= 24 && data.content.size() <= 8000 &&
+        data.content.matches('^ENC:v1:[A-Za-z0-9+/=]+$') &&
+        data.encryptionVersion is int && data.encryptionVersion == 1 &&
+        data.encryptionAad is string && data.encryptionAad.size() >= 5 && data.encryptionAad.size() <= 280 &&
+        data.version is int && data.version == 1 &&
         data.retentionDays is int && data.retentionDays >= 1 && data.retentionDays <= 365 &&
         data.createdAt is timestamp && data.createdAt <= request.time &&
         data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
-    function isValidAgentTask(data, userId, agentId) {
+    function isValidQueuedTaskRequest(data, userId, agentId) {
+      // Clients can only enqueue a pending request; execution/status/results are backend-only.
       return data.userId == userId &&
         data.agentId == agentId &&
         data.title is string && data.title.size() >= 2 && data.title.size() <= 120 &&
         data.promptInput is string && data.promptInput.size() >= 2 && data.promptInput.size() <= 4000 &&
-        data.status in ['QUEUED', 'PLANNING', 'EXECUTING', 'VALIDATING', 'COMPLETED', 'FAILED', 'CANCELLED', 'DEAD_LETTER'] &&
-        (!('planSummary' in data) || (data.planSummary is string && data.planSummary.size() <= 2000)) &&
-        (!('resultOutput' in data) || (data.resultOutput is string && data.resultOutput.size() <= 8000)) &&
-        (!('errorMessage' in data) || (data.errorMessage is string && data.errorMessage.size() <= 1000)) &&
-        data.retryCount is int && data.retryCount >= 0 && data.retryCount <= 10 &&
+        data.status == 'QUEUED' &&
+        (!('priority' in data) || (data.priority is int && data.priority >= 1 && data.priority <= 10)) &&
+        (!('planSummary' in data) || data.planSummary == '') &&
+        (!('resultOutput' in data) || data.resultOutput == '') &&
+        (!('errorMessage' in data) || data.errorMessage == '') &&
+        data.retryCount is int && data.retryCount == 0 &&
         data.maxRetries is int && data.maxRetries >= 0 && data.maxRetries <= 5 &&
-        data.measuredLatencyMs is int && data.measuredLatencyMs >= 0 && data.measuredLatencyMs <= 300000 &&
-        data.estimatedTokens is int && data.estimatedTokens >= 0 && data.estimatedTokens <= 200000 &&
-        (!('modelUsed' in data) || (data.modelUsed is string && data.modelUsed.size() <= 64)) &&
+        data.measuredLatencyMs is int && data.measuredLatencyMs == 0 &&
+        data.estimatedTokens is int && data.estimatedTokens == 0 &&
+        (!('assignedWorkerId' in data) || data.assignedWorkerId == '') &&
+        (!('leaseExpiresAt' in data) || data.leaseExpiresAt == null) &&
         data.correlationId is string && data.correlationId.size() >= 6 && data.correlationId.size() <= 64 &&
-        data.measurementSource in ['MEASURED_CLIENT_AI', 'PENDING_WORKER'] &&
+        data.idempotencyKey is string && data.idempotencyKey.size() >= 6 && data.idempotencyKey.size() <= 64 &&
+        data.measurementSource == 'PENDING_WORKER' &&
         data.createdAt is timestamp && data.createdAt <= request.time &&
         data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
-    function isValidAgentMessage(data, userId, toAgentId) {
+    function isValidAgentCommandCreate(data, userId, agentId) {
+      return data.userId == userId &&
+        data.agentId == agentId &&
+        isValidCommandAction(data.action) &&
+        data.status == 'PENDING' &&
+        data.correlationId is string && data.correlationId.size() >= 6 && data.correlationId.size() <= 64 &&
+        data.idempotencyKey is string && data.idempotencyKey.size() >= 6 && data.idempotencyKey.size() <= 64 &&
+        (!('targetTaskId' in data) || (data.targetTaskId is string && data.targetTaskId.size() <= 128)) &&
+        (!('reason' in data) || (data.reason is string && data.reason.size() <= 240)) &&
+        data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    function isValidAgentMessageCreate(data, userId, toAgentId) {
       return data.userId == userId &&
         data.toAgentId == toAgentId &&
         isValidId(data.fromAgentId) &&
@@ -204,7 +217,7 @@ service cloud.firestore {
         data.correlationId is string && data.correlationId.size() >= 6 && data.correlationId.size() <= 64 &&
         data.idempotencyKey is string && data.idempotencyKey.size() >= 6 && data.idempotencyKey.size() <= 64 &&
         data.payload is string && data.payload.size() >= 1 && data.payload.size() <= 2000 &&
-        data.status in ['SENT', 'ACKNOWLEDGED', 'PROCESSED', 'REJECTED', 'EXPIRED'] &&
+        data.status == 'SENT' &&
         data.createdAt is timestamp && data.createdAt <= request.time;
     }
 
@@ -246,18 +259,6 @@ service cloud.firestore {
         data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
-    function isValidAuditLog(data, userId) {
-      return data.userId == userId &&
-        data.actorUid == request.auth.uid &&
-        data.action is string && data.action.size() >= 2 && data.action.size() <= 64 &&
-        data.targetType in ['AGENT', 'FLEET', 'TEMPLATE', 'MEMORY', 'TASK', 'MESSAGE', 'ACCOUNT', 'SECURITY'] &&
-        data.targetId is string && data.targetId.size() >= 1 && data.targetId.size() <= 128 &&
-        data.result in ['SUCCESS', 'DENIED', 'FAILED'] &&
-        data.correlationId is string && data.correlationId.size() >= 4 && data.correlationId.size() <= 64 &&
-        data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 240 &&
-        data.createdAt is timestamp && data.createdAt <= request.time;
-    }
-
     function isValidFleetLog(data, userId) {
       return data.userId == userId &&
         data.fleetId is string && data.fleetId.size() >= 1 && data.fleetId.size() <= 128 &&
@@ -267,7 +268,7 @@ service cloud.firestore {
         data.createdAt is timestamp && data.createdAt <= request.time;
     }
 
-    // Subscriber profile: strictly owner-only; billing/quota/role fields cannot be self-elevated.
+    // Subscriber profile: strictly owner-only; billing/quota/role/totalBotsGenerated are backend-managed.
     match /users/{userId} {
       allow get: if isOwner(userId) && isValidId(userId);
       allow list: if false;
@@ -278,7 +279,6 @@ service cloud.firestore {
         incoming().keys().hasOnly(['userId', 'displayName', 'email', 'plan', 'monthlyBotQuota', 'totalBotsGenerated', 'defaultRegion', 'preferredTheme', 'preferredLanguage', 'createdAt', 'updatedAt']) &&
         isValidSubscriberProfileCreate(incoming(), userId);
 
-      // Clients cannot mutate plan, monthlyBotQuota, totalBotsGenerated, roles, or payment fields.
       allow update: if isOwner(userId) &&
         isValidId(userId) &&
         isValidSubscriberProfileUpdate(incoming(), userId) &&
@@ -286,117 +286,111 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt &&
         incoming().plan == existing().plan &&
         incoming().monthlyBotQuota == existing().monthlyBotQuota &&
+        incoming().totalBotsGenerated == existing().totalBotsGenerated &&
         incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'defaultRegion', 'preferredTheme', 'preferredLanguage', 'updatedAt']);
 
       allow delete: if isOwner(userId) && isValidId(userId);
 
-      // Independent Autonomous AI Agents
+      // Independent Autonomous AI Agents:
+      // Authoritative lifecycleState, worker assignment, heartbeats, and execution counters are BACKEND-ONLY.
       match /agents/{agentId} {
         allow get: if isOwner(userId) && isValidId(agentId);
         allow list: if isOwner(userId);
 
-        // New agents cannot start forged as RUNNING; counters must initialize to 0.
+        // Client may only register an agent draft in CREATED or CONFIGURED state with zero counters and no worker claim.
         allow create: if isOwner(userId) &&
           isValidId(agentId) &&
-          incoming().lifecycleState in ['CREATED', 'CONFIGURED', 'VALIDATING', 'READY'] &&
+          incoming().lifecycleState in ['CREATED', 'CONFIGURED'] &&
+          incoming().runtimeSource == 'BACKEND_WORKER_REQUIRED' &&
           incoming().tasksCompleted == 0 &&
           incoming().failedTasks == 0 &&
           incoming().tokensUsed == 0 &&
           incoming().lastLatencyMs == 0 &&
-          isValidAutonomousAgent(incoming(), userId);
+          (!('assignedWorkerId' in incoming()) || incoming().assignedWorkerId == '') &&
+          (!('workerHealth' in incoming()) || incoming().workerHealth == 'UNKNOWN') &&
+          (!('currentTaskId' in incoming()) || incoming().currentTaskId == '') &&
+          (!('lastHeartbeatAt' in incoming()) || incoming().lastHeartbeatAt == null) &&
+          isValidAutonomousAgentFields(incoming(), userId);
 
+        // Client may edit configuration metadata or requestedState ONLY — NEVER lifecycleState, counters, or worker fields.
         allow update: if isOwner(userId) &&
           isValidId(agentId) &&
-          isValidAutonomousAgent(incoming(), userId) &&
+          isValidAutonomousAgentFields(incoming(), userId) &&
           incoming().userId == existing().userId &&
           incoming().createdAt == existing().createdAt &&
-          isValidLifecycleTransition(existing().lifecycleState, incoming().lifecycleState) &&
-          (
-            // Lifecycle transition only
-            incoming().diff(existing()).affectedKeys().hasOnly(['lifecycleState', 'updatedAt']) ||
-            // Configuration updates (cannot forge counters or identity)
-            incoming().diff(existing()).affectedKeys().hasOnly([
-              'name', 'description', 'category', 'language', 'tags',
-              'primaryModel', 'fallbackModel', 'thinkingLevel', 'temperature',
-              'maxOutputTokens', 'contextWindowTokens', 'systemPrompt', 'behavioralRules',
-              'responseTone', 'memoryShortTermEnabled', 'memoryLongTermEnabled',
-              'memoryRetentionDays', 'allowedTools', 'allowedPermissions',
-              'requireHumanApproval', 'allowBotToBotComms', 'maxExecutionSeconds',
-              'maxRetries', 'cpuLimitUnits', 'memoryLimitMb', 'tokenBudgetMonthly',
-              'maxConcurrentTasks', 'storageLimitMb', 'networkPolicy', 'riskLevel',
-              'region', 'updatedAt'
-            ]) ||
-            // Bounded increment from real measured client AI task execution (no arbitrary jumps)
-            (
-              incoming().diff(existing()).affectedKeys().hasOnly([
-                'tasksCompleted', 'failedTasks', 'tokensUsed', 'lastLatencyMs', 'lifecycleState', 'updatedAt'
-              ]) &&
-              incoming().tasksCompleted >= existing().tasksCompleted &&
-              incoming().tasksCompleted <= existing().tasksCompleted + 1 &&
-              incoming().failedTasks >= existing().failedTasks &&
-              incoming().failedTasks <= existing().failedTasks + 1 &&
-              incoming().tokensUsed >= existing().tokensUsed &&
-              incoming().tokensUsed <= existing().tokensUsed + 20000
-            )
-          );
+          incoming().lifecycleState == existing().lifecycleState &&
+          incoming().runtimeSource == existing().runtimeSource &&
+          incoming().tasksCompleted == existing().tasksCompleted &&
+          incoming().failedTasks == existing().failedTasks &&
+          incoming().tokensUsed == existing().tokensUsed &&
+          incoming().lastLatencyMs == existing().lastLatencyMs &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'description', 'category', 'language', 'tags',
+            'primaryModel', 'fallbackModel', 'thinkingLevel', 'temperature',
+            'maxOutputTokens', 'contextWindowTokens', 'systemPrompt', 'behavioralRules',
+            'responseTone', 'memoryShortTermEnabled', 'memoryLongTermEnabled',
+            'memoryRetentionDays', 'allowedTools', 'allowedPermissions',
+            'requireHumanApproval', 'allowBotToBotComms', 'maxExecutionSeconds',
+            'maxRetries', 'cpuLimitUnits', 'memoryLimitMb', 'tokenBudgetMonthly',
+            'maxConcurrentTasks', 'storageLimitMb', 'networkPolicy', 'riskLevel',
+            'region', 'requestedState', 'updatedAt'
+          ]);
 
-        allow delete: if isOwner(userId) && isValidId(agentId);
+        // Deleting authoritative agents with active leases must go through backend control plane;
+        // clients can submit a DELETE command instead.
+        allow delete: if false;
 
-        // Strictly isolated per-agent memory namespace
+        // Client-submitted lifecycle/cancellation commands (backend processes and marks APPLIED/REJECTED).
+        match /commands/{commandId} {
+          allow get: if isOwner(userId) && isValidId(commandId);
+          allow list: if isOwner(userId);
+          allow create: if isOwner(userId) &&
+            isValidId(commandId) &&
+            isValidAgentCommandCreate(incoming(), userId, agentId);
+          allow update, delete: if false;
+        }
+
+        // Strictly isolated per-agent memory namespace:
+        // Existing legacy plaintext records remain readable for safe migration; all new writes require ENC:v1 ciphertext.
         match /memory/{entryId} {
           allow get: if isOwner(userId) && isValidId(entryId);
           allow list: if isOwner(userId);
           allow create: if isOwner(userId) &&
             isValidId(entryId) &&
-            isValidMemoryEntry(incoming(), userId, agentId);
+            isValidMemoryCreate(incoming(), userId, agentId);
           allow update: if isOwner(userId) &&
             isValidId(entryId) &&
-            isValidMemoryEntry(incoming(), userId, agentId) &&
             incoming().userId == existing().userId &&
             incoming().agentId == existing().agentId &&
             incoming().createdAt == existing().createdAt &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['namespace', 'key', 'content', 'version', 'retentionDays', 'updatedAt']);
+            incoming().content.matches('^ENC:v1:[A-Za-z0-9+/=]+$') &&
+            incoming().encryptionVersion == 1 &&
+            incoming().version == existing().version + 1 &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'namespace', 'key', 'content', 'encryptionVersion', 'encryptionAad', 'version', 'retentionDays', 'updatedAt'
+            ]);
           allow delete: if isOwner(userId) && isValidId(entryId);
         }
 
-        // Independent per-agent task queue
+        // Independent per-agent durable task queue:
+        // Clients may enqueue QUEUED task requests ONLY; workers/backend own claiming, running, completion, failure, retries & metrics.
         match /tasks/{taskId} {
           allow get: if isOwner(userId) && isValidId(taskId);
           allow list: if isOwner(userId);
           allow create: if isOwner(userId) &&
             isValidId(taskId) &&
-            isValidAgentTask(incoming(), userId, agentId);
-          allow update: if isOwner(userId) &&
-            isValidId(taskId) &&
-            isValidAgentTask(incoming(), userId, agentId) &&
-            incoming().userId == existing().userId &&
-            incoming().agentId == existing().agentId &&
-            incoming().correlationId == existing().correlationId &&
-            incoming().createdAt == existing().createdAt &&
-            incoming().diff(existing()).affectedKeys().hasOnly([
-              'status', 'planSummary', 'resultOutput', 'errorMessage',
-              'retryCount', 'measuredLatencyMs', 'estimatedTokens',
-              'modelUsed', 'measurementSource', 'updatedAt'
-            ]);
-          allow delete: if isOwner(userId) && isValidId(taskId);
+            isValidQueuedTaskRequest(incoming(), userId, agentId);
+          allow update, delete: if false;
         }
 
-        // Optional authenticated bot-to-bot correlated message inbox
+        // Inter-agent correlated message inbox
         match /messages/{messageId} {
           allow get: if isOwner(userId) && isValidId(messageId);
           allow list: if isOwner(userId);
           allow create: if isOwner(userId) &&
             isValidId(messageId) &&
-            isValidAgentMessage(incoming(), userId, agentId);
-          allow update: if isOwner(userId) &&
-            isValidId(messageId) &&
-            incoming().userId == existing().userId &&
-            incoming().fromAgentId == existing().fromAgentId &&
-            incoming().toAgentId == existing().toAgentId &&
-            incoming().correlationId == existing().correlationId &&
-            incoming().idempotencyKey == existing().idempotencyKey &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['status']);
-          allow delete: if isOwner(userId) && isValidId(messageId);
+            isValidAgentMessageCreate(incoming(), userId, agentId);
+          allow update, delete: if false;
         }
       }
 
@@ -430,6 +424,10 @@ service cloud.firestore {
           isValidBotFleet(incoming(), userId) &&
           incoming().userId == existing().userId &&
           incoming().createdAt == existing().createdAt &&
+          incoming().successRate == existing().successRate &&
+          incoming().avgLatencyMs == existing().avgLatencyMs &&
+          incoming().tasksCompleted == existing().tasksCompleted &&
+          incoming().errorCount == existing().errorCount &&
           (
             incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']) ||
             incoming().diff(existing()).affectedKeys().hasOnly([
@@ -478,17 +476,14 @@ service cloud.firestore {
         allow delete: if isOwner(userId) && isValidId(templateId);
       }
 
-      // Tamper-resistant append-only security & lifecycle audit log
+      // Security & lifecycle audit logs: STRICTLY BACKEND-ONLY WRITES (clients are read-only)
       match /auditLogs/{logId} {
         allow get: if isOwner(userId) && isValidId(logId);
         allow list: if isOwner(userId);
-        allow create: if isOwner(userId) &&
-          isValidId(logId) &&
-          isValidAuditLog(incoming(), userId);
-        allow update, delete: if false;
+        allow create, update, delete: if false;
       }
 
-      // Append-only fleet activity logs
+      // Append-only fleet activity logs (blueprint audit trail)
       match /fleetLogs/{logId} {
         allow get: if isOwner(userId) && isValidId(logId);
         allow list: if isOwner(userId);

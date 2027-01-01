@@ -2,6 +2,7 @@ package com.example.data
 
 import com.example.firebase.OperationType
 import com.example.firebase.handleFirestoreError
+import com.example.security.CryptoKeystoreHelper
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
@@ -21,10 +22,30 @@ import kotlinx.coroutines.tasks.await
 import org.json.JSONArray
 import org.json.JSONObject
 
+sealed interface DecryptedMemoryState {
+    data class EncryptedOk(val plaintext: String) : DecryptedMemoryState
+    data class LegacyPlaintext(val plaintext: String) : DecryptedMemoryState
+    data class DecryptionFailed(val reason: String) : DecryptedMemoryState
+}
+
+/**
+ * Backend-aligned zero-trust repository.
+ *
+ * Trust boundary invariants:
+ * - Authoritative agent lifecycle, task completion, worker health, metrics, and auditLogs
+ *   are strictly backend/worker owned and NEVER fabricated or mutated directly by the client.
+ * - All new agent memory entries are encrypted with Android Keystore AES-256-GCM (ENC:v1 + AAD)
+ *   before Firestore persistence, with zero plaintext fallback.
+ * - Legacy plaintext memory entries remain readable as LegacyPlaintext for safe migration.
+ */
 class BotiRepository(
     private val db: FirebaseFirestore,
-    private val auth: FirebaseAuth = Firebase.auth
+    private val auth: FirebaseAuth = Firebase.auth,
+    private val backendClient: BotiBackendClient = BotiBackendClient()
 ) {
+    val isBackendConfigured: Boolean
+        get() = backendClient.isConfigured
+
     private fun requireUserId(expectedUserId: String? = null): String {
         val uid = auth.currentUser?.uid
             ?: throw IllegalStateException("Google sign-in is required before accessing workspace data.")
@@ -32,6 +53,16 @@ class BotiRepository(
             throw IllegalStateException("Authenticated session changed; operation aborted.")
         }
         return uid
+    }
+
+    private suspend fun fetchIdTokenOrNull(): String? {
+        return try {
+            auth.currentUser?.getIdToken(false)?.await()?.token
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
     }
 
     /**
@@ -140,10 +171,6 @@ class BotiRepository(
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
-            appendAuditLog(
-                uid, "PREFERENCES_UPDATED", AuditTargetType.ACCOUNT, uid, AuditResult.SUCCESS,
-                "Updated appearance=${themeMode.name}, language=${language.name}, region=${defaultRegion.name}"
-            )
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -153,6 +180,10 @@ class BotiRepository(
         }
     }
 
+    /**
+     * Registers a new agent draft strictly in CONFIGURED state with BACKEND_WORKER_REQUIRED provenance.
+     * Never self-promotes an agent to READY or RUNNING from the Android client.
+     */
     suspend fun createAgent(userId: String, draft: AgentDraft): Result<String> {
         var docPath = "users/$userId/agents"
         return try {
@@ -198,9 +229,14 @@ class BotiRepository(
                     "storageLimitMb" to draft.storageLimitMb.coerceIn(10, 1024).toLong(),
                     "networkPolicy" to draft.networkPolicy.name,
                     "riskLevel" to validation.riskLevel.name,
-                    "lifecycleState" to AgentLifecycleState.READY.name,
-                    "runtimeSource" to RuntimeSource.CLIENT_AI_LOGIC.name,
-                    "runtimeVersion" to "2.0.0",
+                    "lifecycleState" to AgentLifecycleState.CONFIGURED.name,
+                    "requestedState" to "NONE",
+                    "assignedWorkerId" to "",
+                    "workerHealth" to "UNKNOWN",
+                    "currentTaskId" to "",
+                    "lastHeartbeatAt" to null,
+                    "runtimeSource" to RuntimeSource.BACKEND_WORKER_REQUIRED.name,
+                    "runtimeVersion" to "3.0.0",
                     "region" to draft.region.name,
                     "tasksCompleted" to 0L,
                     "failedTasks" to 0L,
@@ -210,11 +246,6 @@ class BotiRepository(
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
-
-            appendAuditLog(
-                uid, "AGENT_PROVISIONED", AuditTargetType.AGENT, docRef.id, AuditResult.SUCCESS,
-                "Provisioned independent agent '${draft.name.trim().take(48)}' in READY state (risk=${validation.riskLevel.name})"
-            )
             Result.success(docRef.id)
         } catch (e: CancellationException) {
             throw e
@@ -224,67 +255,78 @@ class BotiRepository(
         }
     }
 
-    suspend fun transitionAgentLifecycle(
+    /**
+     * Submits a lifecycle command request to the backend (NEVER directly sets RUNNING or authoritative state).
+     * Persists an immutable PENDING command record and forwards over HTTPS when backendClient is configured.
+     */
+    suspend fun submitAgentCommand(
         userId: String,
         agent: AutonomousAgent,
-        targetState: AgentLifecycleState
-    ): Result<Unit> {
-        val path = "users/$userId/agents/${agent.id}"
+        action: AgentCommandAction,
+        targetTaskId: String? = null
+    ): Result<String> {
+        val path = "users/$userId/agents/${agent.id}/commands"
         return try {
             val uid = requireUserId(userId)
-            val current = agent.parsedLifecycle
-            if (!current.canTransitionTo(targetState)) {
-                appendAuditLog(
-                    uid, "LIFECYCLE_DENIED", AuditTargetType.AGENT, agent.id, AuditResult.DENIED,
-                    "Blocked invalid lifecycle jump $current -> $targetState"
-                )
-                return Result.failure(IllegalStateException("Invalid lifecycle transition: ${current.name} -> ${targetState.name}"))
-            }
+            val corrId = BotMessageValidator.newCorrelationId()
+            val idemKey = BotMessageValidator.newIdempotencyKey()
+            val agentRef = db.collection("users").document(uid).collection("agents").document(agent.id)
 
-            db.collection("users").document(uid).collection("agents").document(agent.id)
-                .update(
+            // Record immutable PENDING command intent
+            val cmdRef = agentRef.collection("commands").document()
+            cmdRef.set(
+                buildMap {
+                    put("userId", uid)
+                    put("agentId", agent.id)
+                    put("action", action.name)
+                    put("status", "PENDING")
+                    put("correlationId", corrId)
+                    put("idempotencyKey", idemKey)
+                    if (!targetTaskId.isNullOrBlank()) put("targetTaskId", targetTaskId.take(128))
+                    put("createdAt", FieldValue.serverTimestamp())
+                }
+            ).await()
+
+            // Update requestedState ONLY (authoritative lifecycleState remains locked to backend)
+            if (action != AgentCommandAction.CANCEL_TASK) {
+                agentRef.update(
                     mapOf(
-                        "lifecycleState" to targetState.name,
+                        "requestedState" to action.name,
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 ).await()
-
-            appendAuditLog(
-                uid, "LIFECYCLE_CHANGED", AuditTargetType.AGENT, agent.id, AuditResult.SUCCESS,
-                "Agent '${agent.name.take(40)}' moved $current -> $targetState"
-            )
-            Result.success(Unit)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.UPDATE, path)
-            Result.failure(e)
-        }
-    }
-
-    suspend fun deleteAgent(userId: String, agent: AutonomousAgent): Result<Unit> {
-        val path = "users/$userId/agents/${agent.id}"
-        return try {
-            val uid = requireUserId(userId)
-            val agentRef = db.collection("users").document(uid).collection("agents").document(agent.id)
-            listOf("memory", "tasks", "messages").forEach { sub ->
-                val docs = agentRef.collection(sub).get().await()
-                for (doc in docs.documents) doc.reference.delete().await()
             }
-            agentRef.delete().await()
-            appendAuditLog(
-                uid, "AGENT_DELETED", AuditTargetType.AGENT, agent.id, AuditResult.SUCCESS,
-                "Deleted agent '${agent.name.take(40)}' and its isolated subcollections"
-            )
-            Result.success(Unit)
+
+            // Forward to backend control plane when configured
+            if (backendClient.isConfigured) {
+                val idToken = fetchIdTokenOrNull()
+                    ?: return Result.failure(IllegalStateException("Missing auth token for backend command."))
+                val payload = JSONObject().apply {
+                    put("action", action.name)
+                    if (!targetTaskId.isNullOrBlank()) put("targetTaskId", targetTaskId)
+                }
+                val apiRes = backendClient.postJson(
+                    path = "/v1/agents/${agent.id}/commands",
+                    idToken = idToken,
+                    payload = payload,
+                    idempotencyKey = idemKey
+                )
+                if (apiRes.isFailure) return apiRes.map { cmdRef.id }
+            }
+
+            Result.success(cmdRef.id)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.DELETE, path)
+            handleFirestoreError(e, OperationType.CREATE, path)
             Result.failure(e)
         }
     }
 
+    /**
+     * Encrypts memory entry with Android Keystore AES-256-GCM (ENC:v1 + AAD) BEFORE Firestore persistence.
+     * Fails loudly if encryption fails — never stores plaintext fallback.
+     */
     suspend fun addMemoryEntry(
         userId: String,
         agentId: String,
@@ -300,6 +342,10 @@ class BotiRepository(
             val cleanContent = content.trim().take(4000)
             require(cleanKey.isNotEmpty() && cleanContent.isNotEmpty()) { "Memory key and content are required." }
 
+            val aad = CryptoKeystoreHelper.buildMemoryAad(uid, agentId, namespace.name, cleanKey)
+            val encryptedEnvelope = CryptoKeystoreHelper.encryptWithAad(cleanContent, aad)
+                .getOrElse { return Result.failure(SecurityException("Memory encryption failed; refusing plaintext write.")) }
+
             val ref = db.collection("users").document(uid).collection("agents").document(agentId)
                 .collection("memory").document()
             path = ref.path
@@ -309,7 +355,9 @@ class BotiRepository(
                     "agentId" to agentId,
                     "namespace" to namespace.name,
                     "key" to cleanKey,
-                    "content" to cleanContent,
+                    "content" to encryptedEnvelope,
+                    "encryptionVersion" to CryptoKeystoreHelper.ENCRYPTION_VERSION_V1,
+                    "encryptionAad" to aad,
                     "version" to 1L,
                     "retentionDays" to retentionDays.coerceIn(1, 365).toLong(),
                     "createdAt" to FieldValue.serverTimestamp(),
@@ -321,6 +369,55 @@ class BotiRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Safely decrypts a stored memory entry without logging plaintext or falling back silently.
+     * Legacy records (encryptionVersion == 0) are surfaced distinctly as LegacyPlaintext for migration.
+     */
+    fun decryptMemoryEntry(userId: String, entry: AgentMemoryEntry): DecryptedMemoryState {
+        if (!entry.isEncrypted && entry.encryptionVersion == CryptoKeystoreHelper.ENCRYPTION_VERSION_LEGACY) {
+            return DecryptedMemoryState.LegacyPlaintext(entry.content)
+        }
+        val aad = entry.encryptionAad.ifBlank {
+            CryptoKeystoreHelper.buildMemoryAad(userId, entry.agentId, entry.namespace, entry.key)
+        }
+        return CryptoKeystoreHelper.decryptWithAad(entry.content, aad).fold(
+            onSuccess = { DecryptedMemoryState.EncryptedOk(it) },
+            onFailure = { DecryptedMemoryState.DecryptionFailed("Unable to verify encryption key or AAD integrity.") }
+        )
+    }
+
+    /**
+     * Migrates an existing legacy plaintext memory record in-place to ENC:v1 ciphertext without deleting data.
+     */
+    suspend fun migrateLegacyMemoryEntry(userId: String, entry: AgentMemoryEntry): Result<Unit> {
+        if (entry.isEncrypted) return Result.success(Unit)
+        val path = "users/$userId/agents/${entry.agentId}/memory/${entry.id}"
+        return try {
+            val uid = requireUserId(userId)
+            val aad = CryptoKeystoreHelper.buildMemoryAad(uid, entry.agentId, entry.namespace, entry.key)
+            val encrypted = CryptoKeystoreHelper.encryptWithAad(entry.content, aad)
+                .getOrElse { return Result.failure(SecurityException("Migration encryption failed; legacy record left untouched.")) }
+
+            db.collection("users").document(uid).collection("agents").document(entry.agentId)
+                .collection("memory").document(entry.id)
+                .update(
+                    mapOf(
+                        "content" to encrypted,
+                        "encryptionVersion" to CryptoKeystoreHelper.ENCRYPTION_VERSION_V1,
+                        "encryptionAad" to aad,
+                        "version" to (entry.version + 1L),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
             Result.failure(e)
         }
     }
@@ -347,10 +444,6 @@ class BotiRepository(
             val docs = db.collection("users").document(uid).collection("agents").document(agentId)
                 .collection("memory").get().await()
             for (doc in docs.documents) doc.reference.delete().await()
-            appendAuditLog(
-                uid, "MEMORY_CLEARED", AuditTargetType.MEMORY, agentId, AuditResult.SUCCESS,
-                "Cleared ${docs.size()} isolated memory entries for agent"
-            )
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -360,16 +453,47 @@ class BotiRepository(
         }
     }
 
-    suspend fun createTaskRecord(
+    /**
+     * Enqueues a durable task request in QUEUED state with zeroed metrics (PENDING_WORKER).
+     * Never writes EXECUTING, COMPLETED, FAILED, or fabricated latency/result output from Android.
+     */
+    suspend fun enqueueTaskRequest(
         userId: String,
         agent: AutonomousAgent,
         title: String,
         promptInput: String,
-        correlationId: String
+        priority: Int = 5,
+        correlationId: String = BotMessageValidator.newCorrelationId(),
+        idempotencyKey: String = BotMessageValidator.newIdempotencyKey()
     ): Result<String> {
         var path = "users/$userId/agents/${agent.id}/tasks"
         return try {
             val uid = requireUserId(userId)
+            val cleanTitle = title.trim().take(120).ifBlank { "Task" }
+            val cleanPrompt = promptInput.trim().take(4000)
+            require(cleanPrompt.length >= 2) { "Task prompt must be at least 2 characters." }
+
+            if (backendClient.isConfigured) {
+                val idToken = fetchIdTokenOrNull()
+                    ?: return Result.failure(IllegalStateException("Missing auth token for backend task enqueue."))
+                val payload = JSONObject().apply {
+                    put("title", cleanTitle)
+                    put("promptInput", cleanPrompt)
+                    put("priority", priority.coerceIn(1, 10))
+                    put("idempotencyKey", idempotencyKey)
+                }
+                val res = backendClient.postJson(
+                    path = "/v1/agents/${agent.id}/tasks",
+                    idToken = idToken,
+                    payload = payload,
+                    idempotencyKey = idempotencyKey
+                )
+                return res.map { apiResp ->
+                    val json = JSONObject(apiResp.body)
+                    json.optJSONObject("task")?.optString("id").orEmpty().ifBlank { idempotencyKey }
+                }
+            }
+
             val ref = db.collection("users").document(uid).collection("agents").document(agent.id)
                 .collection("tasks").document()
             path = ref.path
@@ -377,9 +501,10 @@ class BotiRepository(
                 mapOf(
                     "userId" to uid,
                     "agentId" to agent.id,
-                    "title" to title.trim().take(120).ifBlank { "Task" },
-                    "promptInput" to promptInput.trim().take(4000),
-                    "status" to AgentTaskStatus.EXECUTING.name,
+                    "title" to cleanTitle,
+                    "promptInput" to cleanPrompt,
+                    "status" to AgentTaskStatus.QUEUED.name,
+                    "priority" to priority.coerceIn(1, 10).toLong(),
                     "planSummary" to "",
                     "resultOutput" to "",
                     "errorMessage" to "",
@@ -387,9 +512,11 @@ class BotiRepository(
                     "maxRetries" to agent.maxRetries.coerceIn(0L, 5L),
                     "measuredLatencyMs" to 0L,
                     "estimatedTokens" to 0L,
-                    "modelUsed" to agent.primaryModel.take(64),
+                    "assignedWorkerId" to "",
+                    "leaseExpiresAt" to null,
                     "correlationId" to correlationId,
-                    "measurementSource" to "MEASURED_CLIENT_AI",
+                    "idempotencyKey" to idempotencyKey,
+                    "measurementSource" to "PENDING_WORKER",
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
@@ -399,122 +526,6 @@ class BotiRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.CREATE, path)
-            Result.failure(e)
-        }
-    }
-
-    suspend fun recordTaskSuccess(
-        userId: String,
-        agent: AutonomousAgent,
-        taskId: String,
-        result: AgentExecutionResult,
-        correlationId: String
-    ): Result<Unit> {
-        val path = "users/$userId/agents/${agent.id}/tasks/$taskId"
-        return try {
-            val uid = requireUserId(userId)
-            val agentRef = db.collection("users").document(uid).collection("agents").document(agent.id)
-            agentRef.collection("tasks").document(taskId).update(
-                mapOf(
-                    "status" to AgentTaskStatus.COMPLETED.name,
-                    "planSummary" to result.planSummary.take(2000),
-                    "resultOutput" to result.resultOutput.take(8000),
-                    "errorMessage" to "",
-                    "measuredLatencyMs" to result.measuredLatencyMs.coerceIn(0L, 300_000L),
-                    "estimatedTokens" to result.estimatedTokens.coerceIn(0, 200_000).toLong(),
-                    "modelUsed" to result.modelUsed.take(64),
-                    "measurementSource" to "MEASURED_CLIENT_AI",
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
-
-            // Safe bounded increment matching firestore.rules
-            val nextLifecycle = when (agent.parsedLifecycle) {
-                AgentLifecycleState.RUNNING -> AgentLifecycleState.IDLE
-                AgentLifecycleState.READY -> AgentLifecycleState.READY
-                else -> agent.parsedLifecycle
-            }
-            agentRef.update(
-                mapOf(
-                    "tasksCompleted" to FieldValue.increment(1L),
-                    "failedTasks" to agent.failedTasks,
-                    "tokensUsed" to FieldValue.increment(result.estimatedTokens.coerceIn(0, 20_000).toLong()),
-                    "lastLatencyMs" to result.measuredLatencyMs.coerceIn(0L, 300_000L),
-                    "lifecycleState" to nextLifecycle.name,
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
-
-            if (result.suggestedMemoryKey.isNotBlank() && result.suggestedMemoryValue.isNotBlank()) {
-                addMemoryEntry(
-                    userId = uid,
-                    agentId = agent.id,
-                    namespace = MemoryNamespace.KNOWLEDGE,
-                    key = result.suggestedMemoryKey,
-                    content = result.suggestedMemoryValue,
-                    retentionDays = agent.memoryRetentionDays.toInt()
-                )
-            }
-
-            appendAuditLog(
-                uid, "TASK_COMPLETED", AuditTargetType.TASK, taskId, AuditResult.SUCCESS,
-                "Measured ${result.measuredLatencyMs}ms (~${result.estimatedTokens} est. tokens) via ${result.modelUsed}",
-                correlationId
-            )
-            Result.success(Unit)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.UPDATE, path)
-            Result.failure(e)
-        }
-    }
-
-    suspend fun recordTaskFailure(
-        userId: String,
-        agent: AutonomousAgent,
-        taskId: String,
-        errorMessage: String,
-        correlationId: String
-    ): Result<Unit> {
-        val path = "users/$userId/agents/${agent.id}/tasks/$taskId"
-        return try {
-            val uid = requireUserId(userId)
-            val agentRef = db.collection("users").document(uid).collection("agents").document(agent.id)
-            agentRef.collection("tasks").document(taskId).update(
-                mapOf(
-                    "status" to AgentTaskStatus.FAILED.name,
-                    "errorMessage" to errorMessage.take(1000),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
-
-            val nextLifecycle = if (agent.parsedLifecycle.canTransitionTo(AgentLifecycleState.FAILED)) {
-                AgentLifecycleState.FAILED
-            } else {
-                agent.parsedLifecycle
-            }
-            agentRef.update(
-                mapOf(
-                    "tasksCompleted" to agent.tasksCompleted,
-                    "failedTasks" to FieldValue.increment(1L),
-                    "tokensUsed" to agent.tokensUsed,
-                    "lastLatencyMs" to agent.lastLatencyMs,
-                    "lifecycleState" to nextLifecycle.name,
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
-
-            appendAuditLog(
-                uid, "TASK_FAILED", AuditTargetType.TASK, taskId, AuditResult.FAILED,
-                "Task failed for agent '${agent.name.take(36)}'",
-                correlationId
-            )
-            Result.success(Unit)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.UPDATE, path)
             Result.failure(e)
         }
     }
@@ -553,12 +564,6 @@ class BotiRepository(
                     "createdAt" to FieldValue.serverTimestamp()
                 )
             ).await()
-
-            appendAuditLog(
-                uid, "AGENT_MESSAGE_SENT", AuditTargetType.MESSAGE, ref.id, AuditResult.SUCCESS,
-                "${messageType.name} from '${fromAgent.name.take(24)}' to '${toAgent.name.take(24)}'",
-                corrId
-            )
             Result.success(ref.id)
         } catch (e: CancellationException) {
             throw e
@@ -595,11 +600,6 @@ class BotiRepository(
                 }))
                 put("prompt_templates_count", templatesSnap.size())
             }
-
-            appendAuditLog(
-                uid, "USER_DATA_EXPORTED", AuditTargetType.ACCOUNT, uid, AuditResult.SUCCESS,
-                "Exported user profile, ${agentsSnap.size()} agents, ${fleetsSnap.size()} fleets"
-            )
             Result.success(root.toString(2))
         } catch (e: CancellationException) {
             throw e
@@ -610,21 +610,29 @@ class BotiRepository(
     }
 
     /**
-     * Deletes all user-writable account collections (agents + subcollections, fleets, templates, profile).
-     * Immutable auditLogs remain protected by rules and require backend admin retention cleanup.
+     * Deletes user-writable workspace collections and submits DELETE commands for backend-managed agents.
+     * Immutable auditLogs and backend agent records require trusted backend retention processing.
      */
     suspend fun deleteAccountData(userId: String): Result<Unit> {
         return try {
             val uid = requireUserId(userId)
             val userRef = db.collection("users").document(uid)
 
-            val agents = userRef.collection("agents").get().await()
-            for (agentDoc in agents.documents) {
-                listOf("memory", "tasks", "messages").forEach { sub ->
-                    val children = agentDoc.reference.collection(sub).get().await()
-                    for (child in children.documents) child.reference.delete().await()
-                }
-                agentDoc.reference.delete().await()
+            val agentsSnap = userRef.collection("agents").get().await()
+            for (agentDoc in agentsSnap.documents) {
+                val memDocs = agentDoc.reference.collection("memory").get().await()
+                for (child in memDocs.documents) child.reference.delete().await()
+                agentDoc.reference.collection("commands").document().set(
+                    mapOf(
+                        "userId" to uid,
+                        "agentId" to agentDoc.id,
+                        "action" to AgentCommandAction.DELETE.name,
+                        "status" to "PENDING",
+                        "correlationId" to BotMessageValidator.newCorrelationId(),
+                        "idempotencyKey" to BotMessageValidator.newIdempotencyKey(),
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
             }
             val fleets = userRef.collection("botFleets").get().await()
             for (doc in fleets.documents) doc.reference.delete().await()
@@ -639,37 +647,6 @@ class BotiRepository(
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.DELETE, "users/$userId")
             Result.failure(e)
-        }
-    }
-
-    private suspend fun appendAuditLog(
-        uid: String,
-        action: String,
-        targetType: AuditTargetType,
-        targetId: String,
-        result: AuditResult,
-        summary: String,
-        correlationId: String = BotMessageValidator.newCorrelationId()
-    ) {
-        try {
-            val ref = db.collection("users").document(uid).collection("auditLogs").document()
-            ref.set(
-                mapOf(
-                    "userId" to uid,
-                    "actorUid" to uid,
-                    "action" to action.take(64),
-                    "targetType" to targetType.name,
-                    "targetId" to targetId.take(128).ifBlank { "workspace" },
-                    "result" to result.name,
-                    "correlationId" to correlationId.take(64),
-                    "summary" to summary.take(240),
-                    "createdAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.CREATE, "users/$uid/auditLogs")
         }
     }
 }

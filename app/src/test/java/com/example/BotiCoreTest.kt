@@ -1,7 +1,9 @@
 package com.example
 
+import com.example.data.AgentCommandAction
 import com.example.data.AgentDraft
 import com.example.data.AgentLifecycleState
+import com.example.data.AgentMemoryEntry
 import com.example.data.AgentTask
 import com.example.data.AgentThinkingLevel
 import com.example.data.AppLanguage
@@ -9,12 +11,15 @@ import com.example.data.AppStrings
 import com.example.data.AutonomousAgent
 import com.example.data.BotGeneratorEngine
 import com.example.data.BotMessageValidator
+import com.example.data.BotiBackendClient
 import com.example.data.PlatformPermission
 import com.example.data.PlatformRole
 import com.example.data.RbacPolicy
 import com.example.data.RiskLevel
 import com.example.data.estimateTokens
 import com.example.security.CryptoKeystoreHelper
+import kotlinx.coroutines.test.runTest
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -36,7 +41,6 @@ class BotiCoreTest {
         assertTrue(AgentLifecycleState.FAILED.canTransitionTo(AgentLifecycleState.RECOVERING))
         assertTrue(AgentLifecycleState.RECOVERING.canTransitionTo(AgentLifecycleState.RUNNING))
 
-        // Terminal state cannot resurrect
         assertTrue(AgentLifecycleState.TERMINATED.allowedNextStates().isEmpty())
         assertFalse(AgentLifecycleState.TERMINATED.canTransitionTo(AgentLifecycleState.READY))
         assertFalse(AgentLifecycleState.TERMINATED.canTransitionTo(AgentLifecycleState.RUNNING))
@@ -68,16 +72,11 @@ class BotiCoreTest {
         val agentB = AutonomousAgent(id = "agent_b", allowBotToBotComms = true)
         val agentClosed = AutonomousAgent(id = "agent_c", allowBotToBotComms = false)
 
-        // Self-messaging blocked
         assertTrue(BotMessageValidator.validate(agentA, agentA, "ping").isFailure)
-        // Disabled comms blocked
         assertTrue(BotMessageValidator.validate(agentA, agentClosed, "ping").isFailure)
-        // Blank payload blocked
         assertTrue(BotMessageValidator.validate(agentA, agentB, "   ").isFailure)
-        // Oversize payload blocked
         val tooLong = "x".repeat(BotMessageValidator.MAX_PAYLOAD_LENGTH + 1)
         assertTrue(BotMessageValidator.validate(agentA, agentB, tooLong).isFailure)
-        // Duplicate idempotency key blocked
         assertTrue(
             BotMessageValidator.validate(
                 agentA,
@@ -87,7 +86,6 @@ class BotiCoreTest {
                 idempotencyKey = "idem_dup"
             ).isFailure
         )
-        // Valid message allowed
         assertEquals(
             "idem_ok",
             BotMessageValidator.validate(
@@ -126,6 +124,38 @@ class BotiCoreTest {
             listOf(420f, 680f),
             BotGeneratorEngine.buildMeasuredLatencySeries(listOf(fakeTask, zeroTask, realTask1, realTask2))
         )
+    }
+
+    @Test
+    fun memoryEncryptionFormat_andLegacyDetection_andAadBinding() {
+        val aad = CryptoKeystoreHelper.buildMemoryAad("u1", "ag1", "KNOWLEDGE", "pref")
+        assertEquals("u1|ag1|KNOWLEDGE|pref", aad)
+        assertFalse(CryptoKeystoreHelper.isEncryptedEnvelope("plaintext legacy"))
+        assertTrue(CryptoKeystoreHelper.isEncryptedEnvelope("ENC:v1:QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVo="))
+
+        val legacy = AgentMemoryEntry(id = "m1", content = "old note", encryptionVersion = 0L)
+        val encrypted = AgentMemoryEntry(
+            id = "m2",
+            content = "ENC:v1:QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVo=",
+            encryptionVersion = 1L
+        )
+        assertFalse(legacy.isEncrypted)
+        assertTrue(encrypted.isEncrypted)
+        assertEquals(AgentCommandAction.START, AgentCommandAction.fromRaw("START"))
+    }
+
+    @Test
+    fun backendClient_rejectsUnconfiguredAndInsecureHttpUrls() = runTest {
+        val emptyClient = BotiBackendClient("")
+        assertFalse(emptyClient.isConfigured)
+        assertTrue(emptyClient.postJson("/v1/agents", "tok", JSONObject()).isFailure)
+
+        val insecureClient = BotiBackendClient("http://evil.example.com")
+        assertFalse(insecureClient.isConfigured)
+        assertTrue(insecureClient.postJson("/v1/agents", "tok", JSONObject()).isFailure)
+
+        val secureClient = BotiBackendClient("https://boti-backend.run.app")
+        assertTrue(secureClient.isConfigured)
     }
 
     @Test

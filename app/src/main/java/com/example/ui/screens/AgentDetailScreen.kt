@@ -65,10 +65,12 @@ import com.example.data.AgentMessageType
 import com.example.data.AgentTask
 import com.example.data.AppLanguage
 import com.example.data.AutonomousAgent
+import com.example.data.DecryptedMemoryState
 import com.example.data.MemoryNamespace
 import com.example.ui.components.LifecycleStateChip
 import com.example.ui.components.ProvenanceChip
 import com.example.ui.components.RiskBadge
+import com.example.ui.theme.AmberPaused
 import com.example.ui.theme.CrimsonError
 import com.example.ui.theme.EmeraldActive
 import com.example.ui.theme.MonoFontFamily
@@ -101,6 +103,8 @@ fun AgentDetailScreen(
     onClearMemory: () -> Unit,
     onSendMessage: (AutonomousAgent, AgentMessageType, String) -> Unit,
     onDeleteAgent: () -> Unit,
+    onDecryptMemory: (AgentMemoryEntry) -> DecryptedMemoryState = { DecryptedMemoryState.DecryptionFailed("Unavailable") },
+    onMigrateMemory: (AgentMemoryEntry) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     BackHandler { onBack() }
@@ -194,6 +198,16 @@ fun AgentDetailScreen(
                                 if (agent.description.isNotBlank()) {
                                     Text(agent.description, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
+                                Text(
+                                    "Authoritative: ${agent.lifecycleState} | Requested: ${agent.requestedState} | Worker: ${agent.workerHealth}",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                Text(
+                                    "Assigned worker: ${agent.assignedWorkerId.ifBlank { "none" }} | Active task: ${agent.currentTaskId.ifBlank { "none" }} | Heartbeat: ${agent.lastHeartbeatAt?.seconds?.toString() ?: "none"}",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                                 Text(
                                     "Measured runs: ${agent.tasksCompleted} | Failed: ${agent.failedTasks} | Last latency: ${agent.lastLatencyMs}ms",
                                     style = MaterialTheme.typography.labelMedium.copy(fontFamily = MonoFontFamily)
@@ -291,12 +305,20 @@ fun AgentDetailScreen(
                                     if (taskRunState is AgentTaskRunState.Running) {
                                         CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
                                         Spacer(Modifier.width(8.dp))
-                                        Text(if (isAr) "جارٍ التخطيط والتنفيذ..." else "Planning & Executing...")
+                                        Text(if (isAr) "جارٍ الإدراج في الطابور..." else "Enqueueing Task...")
                                     } else {
                                         Icon(Icons.Rounded.PlayArrow, contentDescription = null)
                                         Spacer(Modifier.width(6.dp))
-                                        Text(if (isAr) "تنفيذ الآن" else "Execute Task", fontWeight = FontWeight.Bold)
+                                        Text(if (isAr) "إدراج المهمة في الطابور (QUEUED)" else "Enqueue Durable Task", fontWeight = FontWeight.Bold)
                                     }
+                                }
+                                if (taskRunState is AgentTaskRunState.Enqueued) {
+                                    Text(
+                                        if (isAr) "أُدرجت المهمة (${taskRunState.taskId.take(10)}) بانتظار عامل خادم موثوق — لا يُعرض RUNNING إلا بتأكيد الخادم."
+                                        else "Enqueued (${taskRunState.taskId.take(10)}). Awaiting trusted backend worker confirmation.",
+                                        color = AmberPaused,
+                                        style = MaterialTheme.typography.bodySmall
+                                    )
                                 }
                                 if (taskRunState is AgentTaskRunState.Error) {
                                     Text(taskRunState.message, color = CrimsonError, style = MaterialTheme.typography.bodySmall)
@@ -316,7 +338,11 @@ fun AgentDetailScreen(
                                     Text(task.title, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f), maxLines = 1)
                                     ProvenanceChip(
                                         task.parsedStatus.label(language),
-                                        if (task.parsedStatus.name == "COMPLETED") EmeraldActive else CrimsonError
+                                        when (task.parsedStatus.name) {
+                                            "SUCCEEDED", "COMPLETED" -> EmeraldActive
+                                            "QUEUED", "CLAIMED", "RETRY_WAIT" -> AmberPaused
+                                            else -> CrimsonError
+                                        }
                                     )
                                 }
                                 if (task.planSummary.isNotBlank()) {
@@ -379,6 +405,9 @@ fun AgentDetailScreen(
                     }
 
                     items(memories, key = { it.id }) { entry ->
+                        val decState = remember(entry.id, entry.content, entry.version) {
+                            onDecryptMemory(entry)
+                        }
                         Surface(
                             color = MaterialTheme.colorScheme.surface,
                             shape = RoundedCornerShape(14.dp),
@@ -386,8 +415,31 @@ fun AgentDetailScreen(
                         ) {
                             Row(Modifier.padding(12.dp), verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Text("[${entry.namespace}] ${entry.key}", style = MaterialTheme.typography.labelLarge.copy(fontFamily = MonoFontFamily), color = MaterialTheme.colorScheme.primary)
-                                    Text(entry.content, style = MaterialTheme.typography.bodySmall)
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                        Text("[${entry.namespace}] ${entry.key}", style = MaterialTheme.typography.labelLarge.copy(fontFamily = MonoFontFamily), color = MaterialTheme.colorScheme.primary)
+                                        ProvenanceChip(
+                                            when (decState) {
+                                                is DecryptedMemoryState.EncryptedOk -> "ENC:v1"
+                                                is DecryptedMemoryState.LegacyPlaintext -> "LEGACY"
+                                                is DecryptedMemoryState.DecryptionFailed -> "LOCKED"
+                                            },
+                                            when (decState) {
+                                                is DecryptedMemoryState.EncryptedOk -> EmeraldActive
+                                                is DecryptedMemoryState.LegacyPlaintext -> AmberPaused
+                                                is DecryptedMemoryState.DecryptionFailed -> CrimsonError
+                                            }
+                                        )
+                                    }
+                                    when (decState) {
+                                        is DecryptedMemoryState.EncryptedOk -> Text(decState.plaintext, style = MaterialTheme.typography.bodySmall)
+                                        is DecryptedMemoryState.LegacyPlaintext -> {
+                                            Text(decState.plaintext, style = MaterialTheme.typography.bodySmall)
+                                            TextButton(onClick = { onMigrateMemory(entry) }, modifier = Modifier.testTag("migrate_memory_${entry.id}")) {
+                                                Text(if (isAr) "تشفير الآن (ENC:v1)" else "Migrate to ENC:v1", color = AmberPaused)
+                                            }
+                                        }
+                                        is DecryptedMemoryState.DecryptionFailed -> Text(decState.reason, style = MaterialTheme.typography.bodySmall, color = CrimsonError)
+                                    }
                                 }
                                 IconButton(onClick = { onDeleteMemory(entry.id) }) {
                                     Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete memory", tint = CrimsonError, modifier = Modifier.size(18.dp))

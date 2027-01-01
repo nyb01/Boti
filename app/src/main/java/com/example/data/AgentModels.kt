@@ -111,9 +111,13 @@ enum class MemoryNamespace(val ar: String, val en: String) {
 
 enum class AgentTaskStatus(val ar: String, val en: String) {
     QUEUED("في الانتظار", "Queued"),
+    CLAIMED("تم الاستلام", "Claimed"),
+    RETRY_WAIT("انتظار إعادة المحاولة", "Retry Wait"),
     PLANNING("تخطيط", "Planning"),
     EXECUTING("تنفيذ", "Executing"),
+    RUNNING("يعمل", "Running"),
     VALIDATING("تحقق", "Validating"),
+    SUCCEEDED("ناجح", "Succeeded"),
     COMPLETED("مكتمل", "Completed"),
     FAILED("فشل", "Failed"),
     CANCELLED("ملغى", "Cancelled"),
@@ -122,6 +126,20 @@ enum class AgentTaskStatus(val ar: String, val en: String) {
     companion object {
         fun fromRaw(raw: String?): AgentTaskStatus =
             entries.firstOrNull { it.name == raw } ?: QUEUED
+    }
+}
+
+enum class AgentCommandAction(val ar: String, val en: String) {
+    START("طلب تشغيل", "Start"),
+    PAUSE("طلب إيقاف مؤقت", "Pause"),
+    RESUME("طلب استئناف", "Resume"),
+    STOP("طلب إيقاف", "Stop"),
+    DELETE("طلب حذف", "Delete"),
+    CANCEL_TASK("إلغاء مهمة", "Cancel Task");
+    fun label(lang: AppLanguage): String = if (lang == AppLanguage.AR) ar else en
+    companion object {
+        fun fromRaw(raw: String?): AgentCommandAction =
+            entries.firstOrNull { it.name == raw } ?: START
     }
 }
 
@@ -303,9 +321,14 @@ data class AutonomousAgent(
     val storageLimitMb: Long = 50L,
     val networkPolicy: String = NetworkPolicy.AI_GATEWAY_ONLY.name,
     val riskLevel: String = RiskLevel.LOW.name,
-    val lifecycleState: String = AgentLifecycleState.READY.name,
-    val runtimeSource: String = RuntimeSource.CLIENT_AI_LOGIC.name,
-    val runtimeVersion: String = "2.0.0",
+    val lifecycleState: String = AgentLifecycleState.CONFIGURED.name,
+    val requestedState: String = "NONE",
+    val assignedWorkerId: String = "",
+    val workerHealth: String = "UNKNOWN",
+    val currentTaskId: String = "",
+    val lastHeartbeatAt: Timestamp? = null,
+    val runtimeSource: String = RuntimeSource.BACKEND_WORKER_REQUIRED.name,
+    val runtimeVersion: String = "3.0.0",
     val region: String = BotRegion.ME_CENTRAL.name,
     val tasksCompleted: Long = 0L,
     val failedTasks: Long = 0L,
@@ -414,12 +437,32 @@ data class AgentMemoryEntry(
     val namespace: String = MemoryNamespace.KNOWLEDGE.name,
     val key: String = "",
     val content: String = "",
+    val encryptionVersion: Long = 0L,
+    val encryptionAad: String = "",
     val version: Long = 1L,
     val retentionDays: Long = 30L,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
     val parsedNamespace: MemoryNamespace get() = MemoryNamespace.fromRaw(namespace)
+    val isEncrypted: Boolean get() = encryptionVersion >= 1L && content.startsWith("ENC:v1:")
+}
+
+@Keep
+@IgnoreExtraProperties
+data class AgentCommand(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val agentId: String = "",
+    val action: String = AgentCommandAction.START.name,
+    val status: String = "PENDING",
+    val targetTaskId: String = "",
+    val reason: String = "",
+    val correlationId: String = "",
+    val idempotencyKey: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null
+) {
+    val parsedAction: AgentCommandAction get() = AgentCommandAction.fromRaw(action)
 }
 
 @Keep
@@ -431,6 +474,7 @@ data class AgentTask(
     val title: String = "",
     val promptInput: String = "",
     val status: String = AgentTaskStatus.QUEUED.name,
+    val priority: Long = 5L,
     val planSummary: String = "",
     val resultOutput: String = "",
     val errorMessage: String = "",
@@ -439,8 +483,11 @@ data class AgentTask(
     val measuredLatencyMs: Long = 0L,
     val estimatedTokens: Long = 0L,
     val modelUsed: String = "",
+    val assignedWorkerId: String = "",
+    val leaseExpiresAt: Timestamp? = null,
     val correlationId: String = "",
-    val measurementSource: String = "MEASURED_CLIENT_AI",
+    val idempotencyKey: String = "",
+    val measurementSource: String = "PENDING_WORKER",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {

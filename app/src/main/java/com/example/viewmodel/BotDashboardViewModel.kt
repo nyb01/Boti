@@ -3,6 +3,7 @@ package com.example.viewmodel
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.AgentCommandAction
 import com.example.data.AgentDraft
 import com.example.data.AgentExecutionEngine
 import com.example.data.AgentLifecycleState
@@ -23,6 +24,7 @@ import com.example.data.BotMessageValidator
 import com.example.data.BotRegion
 import com.example.data.BotStatus
 import com.example.data.BotiRepository
+import com.example.data.DecryptedMemoryState
 import com.example.data.FleetDraft
 import com.example.data.FleetLog
 import com.example.data.MemoryNamespace
@@ -75,7 +77,7 @@ sealed interface BotReplyPreviewState {
 sealed interface AgentTaskRunState {
     data object Idle : AgentTaskRunState
     data object Running : AgentTaskRunState
-    data class Completed(val latencyMs: Long, val estTokens: Int, val modelUsed: String) : AgentTaskRunState
+    data class Enqueued(val taskId: String, val awaitingWorker: Boolean) : AgentTaskRunState
     data class Error(val message: String) : AgentTaskRunState
 }
 
@@ -346,7 +348,7 @@ class BotDashboardViewModel(
         }
     }
 
-    // --- Autonomous Agents ---
+    // --- Autonomous Agents (Backend-Authoritative Commands & Durable Queue) ---
     fun createAgentFromWizard(draft: AgentDraft, onCreated: (String) -> Unit) {
         viewModelScope.launch {
             _isSaving.value = true
@@ -355,25 +357,41 @@ class BotDashboardViewModel(
             res.fold(
                 onSuccess = { newId ->
                     _snackbarMessage.value = if (_language.value == AppLanguage.AR) {
-                        "تم إنشاء ونشر البوت المستقل «${draft.name}» بحالة READY"
+                        "تم تسجيل البوت «${draft.name}» بحالة CONFIGURED بانتظار تحقق العامل الخلفي"
                     } else {
-                        "Provisioned autonomous agent '${draft.name}' (READY)"
+                        "Registered '${draft.name}' in CONFIGURED state (awaiting backend worker)"
                     }
                     onCreated(newId)
                 },
-                onFailure = { e -> _snackbarMessage.value = e.message ?: "Failed to provision agent." }
+                onFailure = { e -> _snackbarMessage.value = e.message ?: "Failed to register agent." }
             )
         }
     }
 
     fun transitionAgentLifecycle(agent: AutonomousAgent, target: AgentLifecycleState) {
+        val action = when (target) {
+            AgentLifecycleState.STARTING, AgentLifecycleState.RUNNING -> AgentCommandAction.START
+            AgentLifecycleState.PAUSED -> AgentCommandAction.PAUSE
+            AgentLifecycleState.READY -> AgentCommandAction.RESUME
+            AgentLifecycleState.STOPPING, AgentLifecycleState.STOPPED -> AgentCommandAction.STOP
+            AgentLifecycleState.TERMINATED -> AgentCommandAction.DELETE
+            else -> {
+                _snackbarMessage.value = if (_language.value == AppLanguage.AR) {
+                    "الانتقال إلى ${target.name} يُؤكَّد فقط من الخادم/العامل الموثوق."
+                } else {
+                    "Transition to ${target.name} requires trusted backend worker confirmation."
+                }
+                return
+            }
+        }
         viewModelScope.launch {
-            botiRepository.transitionAgentLifecycle(currentUserId, agent, target).fold(
+            botiRepository.submitAgentCommand(currentUserId, agent, action).fold(
                 onSuccess = {
-                    _snackbarMessage.value = "${agent.name}: ${target.label(_language.value)}"
+                    val suffix = if (botiRepository.isBackendConfigured) "sent to backend" else "queued (awaiting backend worker)"
+                    _snackbarMessage.value = "${agent.name}: ${action.label(_language.value)} ($suffix)"
                 },
                 onFailure = { e ->
-                    _snackbarMessage.value = e.message ?: "Lifecycle transition rejected."
+                    _snackbarMessage.value = e.message ?: "Command submission rejected."
                 }
             )
         }
@@ -382,12 +400,16 @@ class BotDashboardViewModel(
     fun deleteAgent(agent: AutonomousAgent, onDeleted: () -> Unit = {}) {
         viewModelScope.launch {
             _isSaving.value = true
-            botiRepository.deleteAgent(currentUserId, agent).fold(
+            botiRepository.submitAgentCommand(currentUserId, agent, AgentCommandAction.DELETE).fold(
                 onSuccess = {
-                    _snackbarMessage.value = if (_language.value == AppLanguage.AR) "تم حذف البوت وذاكرته المعزولة" else "Agent and isolated memory deleted"
+                    _snackbarMessage.value = if (_language.value == AppLanguage.AR) {
+                        "تم إرسال طلب حذف البوت للخادم الموثوق (PENDING)"
+                    } else {
+                        "Submitted DELETE command for backend processing (PENDING)"
+                    }
                     onDeleted()
                 },
-                onFailure = { e -> _snackbarMessage.value = e.message ?: "Failed to delete agent." }
+                onFailure = { e -> _snackbarMessage.value = e.message ?: "Failed to submit delete command." }
             )
             _isSaving.value = false
         }
@@ -398,8 +420,32 @@ class BotDashboardViewModel(
             botiRepository.addMemoryEntry(
                 currentUserId, agent.id, namespace, key, content, agent.memoryRetentionDays.toInt()
             ).fold(
-                onSuccess = { _snackbarMessage.value = if (_language.value == AppLanguage.AR) "تم حفظ السجل في الذاكرة المعزولة" else "Saved to isolated memory" },
-                onFailure = { e -> _snackbarMessage.value = e.message ?: "Failed to save memory." }
+                onSuccess = {
+                    _snackbarMessage.value = if (_language.value == AppLanguage.AR) {
+                        "تم تشفير وحفظ السجل (AES-256-GCM ENC:v1)"
+                    } else {
+                        "Encrypted (AES-256-GCM ENC:v1) and saved to isolated memory"
+                    }
+                },
+                onFailure = { e -> _snackbarMessage.value = e.message ?: "Failed to encrypt & save memory." }
+            )
+        }
+    }
+
+    fun decryptMemoryEntry(entry: AgentMemoryEntry): DecryptedMemoryState =
+        botiRepository.decryptMemoryEntry(currentUserId, entry)
+
+    fun migrateLegacyMemoryEntry(entry: AgentMemoryEntry) {
+        viewModelScope.launch {
+            botiRepository.migrateLegacyMemoryEntry(currentUserId, entry).fold(
+                onSuccess = {
+                    _snackbarMessage.value = if (_language.value == AppLanguage.AR) {
+                        "تم ترقية السجل القديم إلى ENC:v1 مشفّر بنجاح"
+                    } else {
+                        "Migrated legacy entry to ENC:v1 encrypted envelope"
+                    }
+                },
+                onFailure = { e -> _snackbarMessage.value = e.message ?: "Migration failed; legacy entry preserved." }
             )
         }
     }
@@ -422,42 +468,23 @@ class BotDashboardViewModel(
     fun runAutonomousTask(agent: AutonomousAgent, title: String, promptInput: String) {
         viewModelScope.launch {
             _taskRunState.value = AgentTaskRunState.Running
-            val corrId = BotMessageValidator.newCorrelationId()
-            val taskId = botiRepository.createTaskRecord(
-                currentUserId, agent, title.ifBlank { promptInput.take(40) }, promptInput, corrId
-            ).getOrElse { e ->
-                _taskRunState.value = AgentTaskRunState.Error(e.message ?: "Could not enqueue task.")
-                return@launch
-            }
-
-            // Move READY/IDLE -> STARTING -> RUNNING if valid
-            var activeAgent = agent
-            if (activeAgent.parsedLifecycle == AgentLifecycleState.READY) {
-                botiRepository.transitionAgentLifecycle(currentUserId, activeAgent, AgentLifecycleState.STARTING)
-                activeAgent = activeAgent.copy(lifecycleState = AgentLifecycleState.STARTING.name)
-            }
-            if (activeAgent.parsedLifecycle == AgentLifecycleState.STARTING || activeAgent.parsedLifecycle == AgentLifecycleState.IDLE) {
-                botiRepository.transitionAgentLifecycle(currentUserId, activeAgent, AgentLifecycleState.RUNNING)
-                activeAgent = activeAgent.copy(lifecycleState = AgentLifecycleState.RUNNING.name)
-            }
-
-            val memories = (selectedAgentMemory.value as? UiState.Success)?.data
-                ?.filter { it.agentId == agent.id }
-                .orEmpty()
-
-            executionEngine.executeTask(activeAgent, promptInput, memories).fold(
-                onSuccess = { result ->
-                    botiRepository.recordTaskSuccess(currentUserId, activeAgent, taskId, result, corrId)
-                    _taskRunState.value = AgentTaskRunState.Completed(
-                        latencyMs = result.measuredLatencyMs,
-                        estTokens = result.estimatedTokens,
-                        modelUsed = result.modelUsed
-                    )
-                    _snackbarMessage.value = "Completed in ${result.measuredLatencyMs}ms (~${result.estimatedTokens} est. tokens)"
+            botiRepository.enqueueTaskRequest(
+                userId = currentUserId,
+                agent = agent,
+                title = title.ifBlank { promptInput.take(40) },
+                promptInput = promptInput
+            ).fold(
+                onSuccess = { taskId ->
+                    val awaiting = !botiRepository.isBackendConfigured
+                    _taskRunState.value = AgentTaskRunState.Enqueued(taskId = taskId, awaitingWorker = awaiting)
+                    _snackbarMessage.value = if (_language.value == AppLanguage.AR) {
+                        "أُدرجت المهمة في الطابور (QUEUED) بانتظار عامل خادم موثوق"
+                    } else {
+                        "Task enqueued (QUEUED) awaiting trusted backend worker"
+                    }
                 },
                 onFailure = { e ->
-                    botiRepository.recordTaskFailure(currentUserId, activeAgent, taskId, e.message ?: "Execution error", corrId)
-                    _taskRunState.value = AgentTaskRunState.Error(e.message ?: "Execution failed.")
+                    _taskRunState.value = AgentTaskRunState.Error(e.message ?: "Could not enqueue task.")
                 }
             )
         }

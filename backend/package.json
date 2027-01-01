@@ -1,0 +1,18 @@
+{
+  "name": "boti-backend",
+  "version": "3.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Independent backend control plane, durable task queue, and autonomous worker runtime for Boti",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "start": "node src/index.mjs",
+    "test": "node --test tests/*.test.mjs",
+    "lint": "node --check src/index.mjs && node --check src/api/server.mjs && node --check src/queues/durableQueue.mjs && node --check src/workers/workerRuntime.mjs && node --check src/agents/lifecycle.mjs && node --check src/agents/agentService.mjs && node --check src/agents/quotaManager.mjs && node --check src/auth/tokenVerifier.mjs && node --check src/security/memoryCrypto.mjs && node --check src/security/validation.mjs && node --check src/security/rateLimiter.mjs && node --check src/audit/auditService.mjs && node --check src/telemetry/telemetryService.mjs"
+  },
+  "optionalDependencies": {
+    "firebase-admin": "^13.0.0"
+  }
+}
