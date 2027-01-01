@@ -1,0 +1,161 @@
+{
+  "entities": {
+    "SubscriberProfile": {
+      "title": "Subscriber Profile",
+      "description": "Authenticated subscriber profile, active plan tier, and bot generation quota metadata.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the subscriber."
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Display name shown in the dashboard header."
+        },
+        "email": {
+          "type": "string",
+          "description": "Private subscriber email isolated to the owner."
+        },
+        "plan": {
+          "type": "string",
+          "enum": ["STARTER", "PRO", "ENTERPRISE"],
+          "description": "Active workspace subscription tier."
+        },
+        "monthlyBotQuota": {
+          "type": "integer",
+          "description": "Maximum allowed bot definitions across fleets."
+        },
+        "totalBotsGenerated": {
+          "type": "integer",
+          "description": "Aggregate count of generated bots across active and paused fleets."
+        },
+        "defaultRegion": {
+          "type": "string",
+          "enum": ["ME_CENTRAL", "EU_WEST", "US_EAST", "ASIA_SOUTH"],
+          "description": "Preferred deployment region for new fleets."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written with FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written with FieldValue.serverTimestamp()."
+        }
+      },
+      "required": ["userId", "displayName", "plan", "monthlyBotQuota", "totalBotsGenerated", "defaultRegion", "createdAt", "updatedAt"]
+    },
+    "BotFleet": {
+      "title": "Bot Fleet",
+      "description": "Parametric batch blueprint representing thousands or millions of legitimate automation bot definitions.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "name": { "type": "string" },
+        "description": { "type": "string" },
+        "category": {
+          "type": "string",
+          "enum": ["SUPPORT", "QA_LOAD", "ANALYTICS", "MONITORING", "ASSISTANT", "WORKFLOW"]
+        },
+        "prefix": { "type": "string" },
+        "targetCount": { "type": "integer" },
+        "status": {
+          "type": "string",
+          "enum": ["ACTIVE", "PAUSED", "ARCHIVED"]
+        },
+        "region": {
+          "type": "string",
+          "enum": ["ME_CENTRAL", "EU_WEST", "US_EAST", "ASIA_SOUTH"]
+        },
+        "responseTone": {
+          "type": "string",
+          "enum": ["PROFESSIONAL", "FRIENDLY", "CONCISE", "TECHNICAL"]
+        },
+        "systemPrompt": { "type": "string" },
+        "rateLimitPerMin": { "type": "integer" },
+        "concurrency": { "type": "integer" },
+        "timeoutSeconds": { "type": "integer" },
+        "seed": { "type": "integer" },
+        "successRate": { "type": "number" },
+        "avgLatencyMs": { "type": "integer" },
+        "tasksCompleted": { "type": "integer" },
+        "errorCount": { "type": "integer" },
+        "personaTags": {
+          "type": "array",
+          "description": "Up to 10 short Arabic or English tags describing bot variations."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written with FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written with FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "userId",
+        "name",
+        "description",
+        "category",
+        "prefix",
+        "targetCount",
+        "status",
+        "region",
+        "responseTone",
+        "systemPrompt",
+        "rateLimitPerMin",
+        "concurrency",
+        "timeoutSeconds",
+        "seed",
+        "successRate",
+        "avgLatencyMs",
+        "tasksCompleted",
+        "errorCount",
+        "personaTags",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "FleetLog": {
+      "title": "Fleet Activity Log",
+      "description": "Audit log of fleet lifecycle events such as creation, pause, resume, updates, and AI generation.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "fleetId": { "type": "string" },
+        "fleetName": { "type": "string" },
+        "action": {
+          "type": "string",
+          "enum": ["CREATED", "ACTIVATED", "PAUSED", "UPDATED", "ARCHIVED", "EXPORTED", "AI_GENERATED"]
+        },
+        "summary": { "type": "string" },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written with FieldValue.serverTimestamp()."
+        }
+      },
+      "required": ["userId", "fleetId", "fleetName", "action", "summary", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/SubscriberProfile" },
+      "description": "Owner-only subscriber profile and quota configuration."
+    },
+    "/users/{userId}/botFleets/{fleetId}": {
+      "schema": { "$ref": "#/entities/BotFleet" },
+      "description": "Owner-isolated parametric bot fleets and performance metrics."
+    },
+    "/users/{userId}/fleetLogs/{logId}": {
+      "schema": { "$ref": "#/entities/FleetLog" },
+      "description": "Owner-isolated activity logs for bot fleet management."
+    }
+  }
+}

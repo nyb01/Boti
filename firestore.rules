@@ -1,0 +1,176 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidPlan(plan) {
+      return plan in ['STARTER', 'PRO', 'ENTERPRISE'];
+    }
+
+    function isValidRegion(region) {
+      return region in ['ME_CENTRAL', 'EU_WEST', 'US_EAST', 'ASIA_SOUTH'];
+    }
+
+    function isValidCategory(cat) {
+      return cat in ['SUPPORT', 'QA_LOAD', 'ANALYTICS', 'MONITORING', 'ASSISTANT', 'WORKFLOW'];
+    }
+
+    function isValidStatus(status) {
+      return status in ['ACTIVE', 'PAUSED', 'ARCHIVED'];
+    }
+
+    function isValidTone(tone) {
+      return tone in ['PROFESSIONAL', 'FRIENDLY', 'CONCISE', 'TECHNICAL'];
+    }
+
+    function isValidLogAction(action) {
+      return action in ['CREATED', 'ACTIVATED', 'PAUSED', 'UPDATED', 'ARCHIVED', 'EXPORTED', 'AI_GENERATED'];
+    }
+
+    function isValidSubscriberProfile(data, userId) {
+      return data.userId == userId &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+        (!('email' in data) || (data.email is string && data.email.size() <= 160)) &&
+        isValidPlan(data.plan) &&
+        data.monthlyBotQuota is int && data.monthlyBotQuota >= 1000 && data.monthlyBotQuota <= 100000000 &&
+        data.totalBotsGenerated is int && data.totalBotsGenerated >= 0 && data.totalBotsGenerated <= 100000000 &&
+        isValidRegion(data.defaultRegion) &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidBotFleet(data, userId) {
+      return data.userId == userId &&
+        data.name is string && data.name.size() >= 2 && data.name.size() <= 80 &&
+        data.description is string && data.description.size() <= 400 &&
+        isValidCategory(data.category) &&
+        data.prefix is string && data.prefix.size() >= 2 && data.prefix.size() <= 20 &&
+        data.targetCount is int && data.targetCount >= 1 && data.targetCount <= 50000000 &&
+        isValidStatus(data.status) &&
+        isValidRegion(data.region) &&
+        isValidTone(data.responseTone) &&
+        data.systemPrompt is string && data.systemPrompt.size() <= 1500 &&
+        data.rateLimitPerMin is int && data.rateLimitPerMin >= 1 && data.rateLimitPerMin <= 100000 &&
+        data.concurrency is int && data.concurrency >= 1 && data.concurrency <= 5000 &&
+        data.timeoutSeconds is int && data.timeoutSeconds >= 1 && data.timeoutSeconds <= 120 &&
+        data.seed is int && data.seed >= 0 &&
+        data.successRate is number && data.successRate >= 0 && data.successRate <= 100 &&
+        data.avgLatencyMs is int && data.avgLatencyMs >= 0 && data.avgLatencyMs <= 10000 &&
+        data.tasksCompleted is int && data.tasksCompleted >= 0 &&
+        data.errorCount is int && data.errorCount >= 0 &&
+        data.personaTags is list && data.personaTags.size() <= 10 &&
+        (data.personaTags.size() == 0 || data.personaTags[0] is string) &&
+        data.createdAt is timestamp && data.createdAt <= request.time &&
+        data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidFleetLog(data, userId) {
+      return data.userId == userId &&
+        data.fleetId is string && data.fleetId.size() >= 1 && data.fleetId.size() <= 128 &&
+        data.fleetName is string && data.fleetName.size() >= 1 && data.fleetName.size() <= 80 &&
+        isValidLogAction(data.action) &&
+        data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 200 &&
+        data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    // Subscriber profile (PII strictly owner-only)
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isOwner(userId) &&
+        isValidId(userId) &&
+        incoming().keys().hasAll(['userId', 'displayName', 'plan', 'monthlyBotQuota', 'totalBotsGenerated', 'defaultRegion', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['userId', 'displayName', 'email', 'plan', 'monthlyBotQuota', 'totalBotsGenerated', 'defaultRegion', 'createdAt', 'updatedAt']) &&
+        isValidSubscriberProfile(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+        isValidId(userId) &&
+        isValidSubscriberProfile(incoming(), userId) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'plan', 'monthlyBotQuota', 'totalBotsGenerated', 'defaultRegion', 'updatedAt']);
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      // Owner-isolated bot fleets
+      match /botFleets/{fleetId} {
+        allow get: if isOwner(userId) && isValidId(fleetId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+          isValidId(fleetId) &&
+          incoming().keys().hasAll([
+            'userId', 'name', 'description', 'category', 'prefix', 'targetCount',
+            'status', 'region', 'responseTone', 'systemPrompt', 'rateLimitPerMin',
+            'concurrency', 'timeoutSeconds', 'seed', 'successRate', 'avgLatencyMs',
+            'tasksCompleted', 'errorCount', 'personaTags', 'createdAt', 'updatedAt'
+          ]) &&
+          incoming().keys().hasOnly([
+            'userId', 'name', 'description', 'category', 'prefix', 'targetCount',
+            'status', 'region', 'responseTone', 'systemPrompt', 'rateLimitPerMin',
+            'concurrency', 'timeoutSeconds', 'seed', 'successRate', 'avgLatencyMs',
+            'tasksCompleted', 'errorCount', 'personaTags', 'createdAt', 'updatedAt'
+          ]) &&
+          isValidBotFleet(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+          isValidId(fleetId) &&
+          isValidBotFleet(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'description', 'category', 'prefix', 'targetCount', 'status',
+              'region', 'responseTone', 'systemPrompt', 'rateLimitPerMin',
+              'concurrency', 'timeoutSeconds', 'personaTags', 'updatedAt'
+            ]) ||
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'successRate', 'avgLatencyMs', 'tasksCompleted', 'errorCount', 'updatedAt'
+            ])
+          );
+
+        allow delete: if isOwner(userId) && isValidId(fleetId);
+      }
+
+      // Owner-isolated fleet activity logs (append-only from client + owner cleanup)
+      match /fleetLogs/{logId} {
+        allow get: if isOwner(userId) && isValidId(logId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+          isValidId(logId) &&
+          incoming().keys().hasAll(['userId', 'fleetId', 'fleetName', 'action', 'summary', 'createdAt']) &&
+          incoming().keys().hasOnly(['userId', 'fleetId', 'fleetName', 'action', 'summary', 'createdAt']) &&
+          isValidFleetLog(incoming(), userId);
+
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(logId);
+      }
+    }
+  }
+}

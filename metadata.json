@@ -1,0 +1,6 @@
+{
+  "name": "مصنع البوتات",
+  "description": "لوحة تحكم متكاملة للمشتركين لتوليد وإدارة ملايين البوتات وقوالب الأتمتة بالذكاء الاصطناعي مع إحصائيات الأداء.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
