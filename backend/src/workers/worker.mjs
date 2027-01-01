@@ -65,8 +65,7 @@ async function executeWithGemini(task, agent, signal) {
   };
 }
 
-async function runTask(task) {
-  const controller = new AbortController();
+async function runTask(task, controller) {
   const leaseToken = task.leaseToken;
   const renewEvery = Math.max(1000, Math.floor(config.leaseMs / 3));
   const renewer = setInterval(() => {
@@ -108,15 +107,17 @@ async function main() {
       while (!stopping && active.size < config.concurrency) {
         const { task } = await api('/v1/workers/claim');
         if (!task) break;
-        const execution = runTask(task);
-        active.set(task.id, execution);
+        const controller = new AbortController();
+        const execution = runTask(task, controller);
+        active.set(task.id, { promise: execution, controller });
       }
     } catch (error) {
       console.error(JSON.stringify({ event: 'worker_loop_error', error: error.message }));
     }
     await new Promise((resolve) => setTimeout(resolve, config.pollMs));
   }
-  await Promise.allSettled([...active.values()]);
+  for (const item of active.values()) item.controller.abort(new Error('Worker shutting down'));
+  await Promise.allSettled([...active.values()].map((item) => item.promise));
 }
 
 function shutdown(signal) {
