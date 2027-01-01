@@ -243,6 +243,7 @@ export class DurableTaskQueue {
         updatedAtMs: now
       };
       await this.store.saveTask(completed);
+      await this.store.releaseTaskSlotAtomic?.({ taskId: task.id, userId: task.userId, agentId: task.agentId, now });
       this.idempotencyStore.set(idemScope, completed);
       this.telemetry?.inc('tasksSucceeded', 1);
       this.telemetry?.inc('tokensConsumed', safeTokens);
@@ -283,6 +284,7 @@ export class DurableTaskQueue {
           updatedAtMs: now
         };
         await this.store.saveTask(retried);
+        await this.store.releaseTaskSlotAtomic?.({ taskId: task.id, userId: task.userId, agentId: task.agentId, now });
         this.telemetry?.inc('tasksRetried', 1);
         await this.auditService?.record({
           actorUid: `worker:${workerId}`,
@@ -310,6 +312,7 @@ export class DurableTaskQueue {
         updatedAtMs: now
       };
       await this.store.saveTask(failed);
+      await this.store.releaseTaskSlotAtomic?.({ taskId: task.id, userId: task.userId, agentId: task.agentId, now });
       await this.#moveToDlqLocked(failed, retryable ? 'MAX_RETRIES_EXCEEDED' : 'NON_RETRYABLE_ERROR', now);
       this.telemetry?.inc('tasksFailed', 1);
       await this.auditService?.record({
@@ -347,6 +350,7 @@ export class DurableTaskQueue {
         updatedAtMs: this.nowFn()
       };
       await this.store.saveTask(cancelled);
+      if (task.assignedWorkerId) await this.store.releaseTaskSlotAtomic?.({ taskId: task.id, userId: task.userId, agentId: task.agentId, now: this.nowFn() });
       this.telemetry?.inc('tasksCancelled', 1);
       await this.auditService?.record({
         actorUid,
