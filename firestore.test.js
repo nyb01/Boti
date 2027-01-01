@@ -1,288 +1,207 @@
-const {
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import {
   initializeTestEnvironment,
   assertFails,
-  assertSucceeds,
-} = require("@firebase/rules-unit-testing");
-const { test, before, after, beforeEach } = require("node:test");
-const fs = require("node:fs");
+  assertSucceeds
+} from '@firebase/rules-unit-testing';
 
-let testEnv;
-const PROJECT_ID = process.env.GCP_PROJECT || "demo-no-project";
-const ALICE_UID = "alice_123";
-const BOB_UID = "bob_456";
+const PROJECT_ID = 'gen-lang-client-0418493380';
+const DB_ID = 'ai-studio-android-02ca09f5-5395-42dd-9a5e-cfacc4baa039';
 
-const [emulatorHost, emulatorPortStr] = (
-  process.env.FIRESTORE_EMULATOR_HOST || "127.0.0.1:8085"
-).split(":");
-const emulatorPort = parseInt(emulatorPortStr, 10);
+const rules = fs.readFileSync('firestore.rules', 'utf8');
 
-function validProfile(uid) {
-  const now = new Date(Date.now() - 2000);
+function pastTime() {
+  return new Date(Date.now() - 1000);
+}
+
+function makeProfile(uid, overrides = {}) {
+  const now = pastTime();
   return {
     userId: uid,
-    displayName: "أحمد المشترك",
-    email: "ahmed@example.com",
-    plan: "PRO",
-    monthlyBotQuota: 5000000,
-    totalBotsGenerated: 1250000,
-    defaultRegion: "ME_CENTRAL",
+    displayName: 'Boti User',
+    email: 'user@example.com',
+    plan: 'FREE',
+    monthlyBotQuota: 50000,
+    totalBotsGenerated: 0,
+    defaultRegion: 'ME_CENTRAL',
+    preferredTheme: 'DARK',
+    preferredLanguage: 'AR',
     createdAt: now,
     updatedAt: now,
+    ...overrides
   };
 }
 
-function validFleet(uid) {
-  const now = new Date(Date.now() - 2000);
+function makeAgent(uid, overrides = {}) {
+  const now = pastTime();
   return {
     userId: uid,
-    name: "أسطول خدمة العملاء",
-    description: "بوتات دعم فني مؤتمتة للاستجابة الفورية",
-    category: "SUPPORT",
-    prefix: "CS-BOT",
-    targetCount: 1000000,
-    status: "ACTIVE",
-    region: "ME_CENTRAL",
-    responseTone: "PROFESSIONAL",
-    systemPrompt: "أنت مساعد خدمة عملاء احترافي باللغة العربية.",
-    rateLimitPerMin: 1200,
-    concurrency: 120,
+    name: 'Support Agent Alpha',
+    description: 'Handles customer order inquiries',
+    category: 'SUPPORT',
+    language: 'BILINGUAL',
+    tags: ['support'],
+    modelProvider: 'FIREBASE_GEMINI',
+    primaryModel: 'gemini-4-hydrogen',
+    fallbackModel: 'gemini-3.5-flash-lite',
+    thinkingLevel: 'LOW',
+    temperature: 0.4,
+    maxOutputTokens: 2048,
+    contextWindowTokens: 32768,
+    systemPrompt: 'Assist customers clearly and safely.',
+    behavioralRules: 'Never reveal internal credentials.',
+    responseTone: 'PROFESSIONAL',
+    memoryShortTermEnabled: true,
+    memoryLongTermEnabled: true,
+    memoryRetentionDays: 30,
+    allowedTools: ['MEMORY_READ', 'MEMORY_WRITE'],
+    allowedPermissions: ['TASK_EXECUTE'],
+    requireHumanApproval: false,
+    allowBotToBotComms: true,
+    maxExecutionSeconds: 30,
+    maxRetries: 2,
+    cpuLimitUnits: 1,
+    memoryLimitMb: 512,
+    tokenBudgetMonthly: 200000,
+    maxConcurrentTasks: 2,
+    storageLimitMb: 50,
+    networkPolicy: 'AI_GATEWAY_ONLY',
+    riskLevel: 'LOW',
+    lifecycleState: 'READY',
+    runtimeSource: 'CLIENT_AI_LOGIC',
+    runtimeVersion: '1.0.0',
+    region: 'ME_CENTRAL',
+    tasksCompleted: 0,
+    failedTasks: 0,
+    tokensUsed: 0,
+    lastLatencyMs: 0,
+    createdAt: now,
+    updatedAt: now,
+    ...overrides
+  };
+}
+
+function makeFleet(uid, overrides = {}) {
+  const now = pastTime();
+  return {
+    userId: uid,
+    name: 'QA Fleet',
+    description: 'Load testing blueprint',
+    category: 'QA_LOAD',
+    prefix: 'QA-BOT',
+    targetCount: 10000,
+    status: 'PAUSED',
+    region: 'ME_CENTRAL',
+    responseTone: 'TECHNICAL',
+    systemPrompt: 'Authorized QA checks only.',
+    rateLimitPerMin: 500,
+    concurrency: 50,
     timeoutSeconds: 15,
-    seed: 424242,
-    successRate: 99.4,
-    avgLatencyMs: 142,
-    tasksCompleted: 842100,
-    errorCount: 512,
-    personaTags: ["عربي", "دعم فني", "سريع"],
+    seed: 12345,
+    successRate: 0,
+    avgLatencyMs: 0,
+    tasksCompleted: 0,
+    errorCount: 0,
+    personaTags: ['qa'],
     createdAt: now,
     updatedAt: now,
+    ...overrides
   };
 }
 
-function validLog(uid, fleetId = "fleet_1") {
-  return {
-    userId: uid,
-    fleetId,
-    fleetName: "أسطول خدمة العملاء",
-    action: "CREATED",
-    summary: "تم إنشاء أسطول يضم 1,000,000 بوت",
-    createdAt: new Date(Date.now() - 1000),
-  };
-}
-
-before(async () => {
-  const rules = fs.readFileSync("./firestore.rules", "utf8");
-  testEnv = await initializeTestEnvironment({
+test('Boti zero-trust Firestore rules verification', async () => {
+  const testEnv = await initializeTestEnvironment({
     projectId: PROJECT_ID,
     firestore: {
       rules,
-      host: emulatorHost,
-      port: emulatorPort,
-    },
+      host: '127.0.0.1',
+      port: 8085
+    }
   });
-});
 
-after(async () => {
-  if (testEnv) {
+  try {
+    const aliceCtx = testEnv.authenticatedContext('alice_123');
+    const bobCtx = testEnv.authenticatedContext('bob_456');
+    const anonCtx = testEnv.unauthenticatedContext();
+
+    const aliceDb = aliceCtx.firestore(DB_ID);
+    const bobDb = bobCtx.firestore(DB_ID);
+    const anonDb = anonCtx.firestore(DB_ID);
+
+    // 1. Unauthenticated read/write denied
+    await assertFails(anonDb.collection('users').doc('alice_123').get());
+    await assertFails(anonDb.collection('users').doc('alice_123').set(makeProfile('alice_123')));
+
+    // 2. Profile least-privilege create & no self-escalation to ENTERPRISE
+    await assertFails(aliceDb.collection('users').doc('alice_123').set(makeProfile('alice_123', { plan: 'ENTERPRISE', monthlyBotQuota: 50000000 })));
+    await assertSucceeds(aliceDb.collection('users').doc('alice_123').set(makeProfile('alice_123')));
+    await assertFails(aliceDb.collection('users').doc('alice_123').update({ plan: 'ENTERPRISE', monthlyBotQuota: 50000000, updatedAt: pastTime() }));
+    await assertSucceeds(aliceDb.collection('users').doc('alice_123').update({ preferredTheme: 'LIGHT', preferredLanguage: 'EN', updatedAt: pastTime() }));
+
+    // 3. Cross-user isolation
+    await assertFails(bobDb.collection('users').doc('alice_123').get());
+
+    // 4. Autonomous Agent cannot forge RUNNING on create or invalid metrics
+    const agentRef = aliceDb.collection('users').doc('alice_123').collection('agents').doc('agent_1');
+    await assertFails(agentRef.set(makeAgent('alice_123', { lifecycleState: 'RUNNING' })));
+    await assertFails(agentRef.set(makeAgent('alice_123', { tasksCompleted: 999 })));
+    await assertSucceeds(agentRef.set(makeAgent('alice_123')));
+
+    // Valid transition READY -> STARTING -> RUNNING; invalid jump TERMINATED -> RUNNING denied
+    await assertSucceeds(agentRef.update({ lifecycleState: 'STARTING', updatedAt: pastTime() }));
+    await assertSucceeds(agentRef.update({ lifecycleState: 'RUNNING', updatedAt: pastTime() }));
+    await assertFails(agentRef.update({ lifecycleState: 'CREATED', updatedAt: pastTime() }));
+    await assertFails(bobDb.collection('users').doc('alice_123').collection('agents').doc('agent_1').get());
+
+    // 5. Fleet telemetry forgery blocked
+    const fleetRef = aliceDb.collection('users').doc('alice_123').collection('botFleets').doc('fleet_1');
+    await assertFails(fleetRef.set(makeFleet('alice_123', { successRate: 99.9 })));
+    await assertSucceeds(fleetRef.set(makeFleet('alice_123')));
+    await assertFails(fleetRef.update({ successRate: 99.9, tasksCompleted: 5000, updatedAt: pastTime() }));
+
+    // 6. Audit logs are append-only (update/delete denied)
+    const auditRef = aliceDb.collection('users').doc('alice_123').collection('auditLogs').doc('log_1');
+    await assertSucceeds(auditRef.set({
+      userId: 'alice_123',
+      actorUid: 'alice_123',
+      action: 'AGENT_CREATED',
+      targetType: 'AGENT',
+      targetId: 'agent_1',
+      result: 'SUCCESS',
+      correlationId: 'corr_12345',
+      summary: 'Agent created in READY state',
+      createdAt: pastTime()
+    }));
+    await assertFails(auditRef.update({ summary: 'Tampered' }));
+    await assertFails(auditRef.delete());
+
+    // 7. Bot-to-bot self-messaging blocked
+    const msgRef = agentRef.collection('messages').doc('msg_1');
+    await assertFails(msgRef.set({
+      userId: 'alice_123',
+      fromAgentId: 'agent_1',
+      toAgentId: 'agent_1',
+      messageType: 'REQUEST',
+      correlationId: 'corr_msg_1',
+      idempotencyKey: 'idem_msg_1',
+      payload: 'Self loop should fail',
+      status: 'SENT',
+      createdAt: pastTime()
+    }));
+    await assertSucceeds(msgRef.set({
+      userId: 'alice_123',
+      fromAgentId: 'agent_2',
+      toAgentId: 'agent_1',
+      messageType: 'REQUEST',
+      correlationId: 'corr_msg_2',
+      idempotencyKey: 'idem_msg_2',
+      payload: 'Summarize ticket #102',
+      status: 'SENT',
+      createdAt: pastTime()
+    }));
+  } finally {
     await testEnv.cleanup();
   }
-});
-
-beforeEach(async () => {
-  if (testEnv) {
-    await testEnv.clearFirestore();
-  }
-});
-
-test("Unauthenticated user cannot read or write any collection", async () => {
-  const unauthDb = testEnv.unauthenticatedContext().firestore();
-  await assertFails(unauthDb.collection("users").doc(ALICE_UID).get());
-  await assertFails(
-    unauthDb.collection("users").doc(ALICE_UID).set(validProfile(ALICE_UID))
-  );
-  await assertFails(
-    unauthDb.collection("users").doc(ALICE_UID).collection("botFleets").get()
-  );
-  await assertFails(
-    unauthDb
-      .collection("users")
-      .doc(ALICE_UID)
-      .collection("botFleets")
-      .doc("fleet_1")
-      .set(validFleet(ALICE_UID))
-  );
-});
-
-test("Owner can manage profile, fleets, status toggle, settings update, and logs", async () => {
-  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
-  await assertSucceeds(
-    aliceDb.collection("users").doc(ALICE_UID).set(validProfile(ALICE_UID))
-  );
-  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).get());
-
-  // Create bot fleet (no @DocumentId `id` field)
-  await assertSucceeds(
-    aliceDb
-      .collection("users")
-      .doc(ALICE_UID)
-      .collection("botFleets")
-      .doc("fleet_1")
-      .set(validFleet(ALICE_UID))
-  );
-
-  // List own fleets (works on user-scoped subcollection)
-  await assertSucceeds(
-    aliceDb.collection("users").doc(ALICE_UID).collection("botFleets").get()
-  );
-
-  // Toggle status ACTIVE -> PAUSED
-  await assertSucceeds(
-    aliceDb
-      .collection("users")
-      .doc(ALICE_UID)
-      .collection("botFleets")
-      .doc("fleet_1")
-      .update({
-        status: "PAUSED",
-        updatedAt: new Date(Date.now() - 500),
-      })
-  );
-
-  // Edit settings
-  await assertSucceeds(
-    aliceDb
-      .collection("users")
-      .doc(ALICE_UID)
-      .collection("botFleets")
-      .doc("fleet_1")
-      .update({
-        name: "أسطول الدعم المطور",
-        targetCount: 2500000,
-        rateLimitPerMin: 2400,
-        concurrency: 250,
-        updatedAt: new Date(Date.now() - 200),
-      })
-  );
-
-  // Create and list activity log
-  await assertSucceeds(
-    aliceDb
-      .collection("users")
-      .doc(ALICE_UID)
-      .collection("fleetLogs")
-      .doc("log_1")
-      .set(validLog(ALICE_UID))
-  );
-  await assertSucceeds(
-    aliceDb.collection("users").doc(ALICE_UID).collection("fleetLogs").get()
-  );
-});
-
-test("Cross-user isolation blocks Alice from reading or writing Bob's data", async () => {
-  await testEnv.withSecurityRulesDisabled(async (ctx) => {
-    const db = ctx.firestore();
-    await db.collection("users").doc(BOB_UID).set(validProfile(BOB_UID));
-    await db
-      .collection("users")
-      .doc(BOB_UID)
-      .collection("botFleets")
-      .doc("bob_fleet")
-      .set(validFleet(BOB_UID));
-  });
-
-  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
-  await assertFails(aliceDb.collection("users").doc(BOB_UID).get());
-  await assertFails(
-    aliceDb.collection("users").doc(BOB_UID).collection("botFleets").get()
-  );
-  await assertFails(
-    aliceDb
-      .collection("users")
-      .doc(BOB_UID)
-      .collection("botFleets")
-      .doc("bob_fleet")
-      .update({ status: "PAUSED", updatedAt: new Date(Date.now() - 500) })
-  );
-});
-
-test("Rules reject shadow fields, @DocumentId id field, invalid status, future timestamp, and immutable edits", async () => {
-  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
-  await assertSucceeds(
-    aliceDb
-      .collection("users")
-      .doc(ALICE_UID)
-      .collection("botFleets")
-      .doc("fleet_1")
-      .set(validFleet(ALICE_UID))
-  );
-
-  // Reject extra ghost field
-  await assertFails(
-    aliceDb
-      .collection("users")
-      .doc(ALICE_UID)
-      .collection("botFleets")
-      .doc("fleet_bad_1")
-      .set({ ...validFleet(ALICE_UID), isAdmin: true })
-  );
-
-  // Reject redundant `id` field
-  await assertFails(
-    aliceDb
-      .collection("users")
-      .doc(ALICE_UID)
-      .collection("botFleets")
-      .doc("fleet_bad_2")
-      .set({ ...validFleet(ALICE_UID), id: "fleet_bad_2" })
-  );
-
-  // Reject invalid status
-  await assertFails(
-    aliceDb
-      .collection("users")
-      .doc(ALICE_UID)
-      .collection("botFleets")
-      .doc("fleet_1")
-      .update({ status: "DELETED", updatedAt: new Date(Date.now() - 500) })
-  );
-
-  // Reject future timestamp
-  await assertFails(
-    aliceDb
-      .collection("users")
-      .doc(ALICE_UID)
-      .collection("botFleets")
-      .doc("fleet_1")
-      .update({ status: "PAUSED", updatedAt: new Date(Date.now() + 60000) })
-  );
-
-  // Reject immutable createdAt modification
-  await assertFails(
-    aliceDb
-      .collection("users")
-      .doc(ALICE_UID)
-      .collection("botFleets")
-      .doc("fleet_1")
-      .update({
-        createdAt: new Date(Date.now() - 100),
-        updatedAt: new Date(Date.now() - 100),
-      })
-  );
-
-  // Reject log update (append-only)
-  await assertSucceeds(
-    aliceDb
-      .collection("users")
-      .doc(ALICE_UID)
-      .collection("fleetLogs")
-      .doc("log_1")
-      .set(validLog(ALICE_UID))
-  );
-  await assertFails(
-    aliceDb
-      .collection("users")
-      .doc(ALICE_UID)
-      .collection("fleetLogs")
-      .doc("log_1")
-      .update({ summary: "tampered" })
-  );
 });

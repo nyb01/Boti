@@ -2,78 +2,161 @@
   "entities": {
     "SubscriberProfile": {
       "title": "Subscriber Profile",
-      "description": "Authenticated subscriber profile, active plan tier, and bot generation quota metadata.",
+      "description": "Authenticated user profile. Billing plan, quota, and RBAC roles are backend-protected and never client-escalatable.",
       "type": "object",
       "properties": {
-        "userId": {
-          "type": "string",
-          "description": "Firebase Auth UID of the subscriber."
-        },
-        "displayName": {
-          "type": "string",
-          "description": "Display name shown in the dashboard header."
-        },
-        "email": {
-          "type": "string",
-          "description": "Private subscriber email isolated to the owner."
-        },
-        "plan": {
-          "type": "string",
-          "enum": ["STARTER", "PRO", "ENTERPRISE"],
-          "description": "Active workspace subscription tier."
-        },
-        "monthlyBotQuota": {
-          "type": "integer",
-          "description": "Maximum allowed bot definitions across fleets."
-        },
-        "totalBotsGenerated": {
-          "type": "integer",
-          "description": "Aggregate count of generated bots across active and paused fleets."
-        },
-        "defaultRegion": {
-          "type": "string",
-          "enum": ["ME_CENTRAL", "EU_WEST", "US_EAST", "ASIA_SOUTH"],
-          "description": "Preferred deployment region for new fleets."
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp written with FieldValue.serverTimestamp()."
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp written with FieldValue.serverTimestamp()."
-        }
+        "userId": { "type": "string" },
+        "displayName": { "type": "string" },
+        "email": { "type": "string" },
+        "plan": { "type": "string", "enum": ["FREE", "STARTER", "PRO", "BUSINESS", "ENTERPRISE"] },
+        "monthlyBotQuota": { "type": "integer" },
+        "totalBotsGenerated": { "type": "integer" },
+        "defaultRegion": { "type": "string", "enum": ["ME_CENTRAL", "EU_WEST", "US_EAST", "ASIA_SOUTH"] },
+        "preferredTheme": { "type": "string", "enum": ["DARK", "LIGHT", "SYSTEM"] },
+        "preferredLanguage": { "type": "string", "enum": ["AR", "EN"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["userId", "displayName", "plan", "monthlyBotQuota", "totalBotsGenerated", "defaultRegion", "createdAt", "updatedAt"]
     },
-    "BotFleet": {
-      "title": "Bot Fleet",
-      "description": "Parametric batch blueprint representing thousands or millions of legitimate automation bot definitions.",
+    "AutonomousAgent": {
+      "title": "Autonomous AI Agent",
+      "description": "Independent execution unit with dedicated identity, configuration, isolated memory namespace, task queue, budget, permissions, and 13-state validated lifecycle.",
       "type": "object",
       "properties": {
         "userId": { "type": "string" },
         "name": { "type": "string" },
         "description": { "type": "string" },
-        "category": {
+        "category": { "type": "string", "enum": ["SUPPORT", "QA_LOAD", "ANALYTICS", "MONITORING", "ASSISTANT", "WORKFLOW"] },
+        "language": { "type": "string", "enum": ["AR", "EN", "BILINGUAL"] },
+        "tags": { "type": "array" },
+        "modelProvider": { "type": "string", "enum": ["FIREBASE_GEMINI"] },
+        "primaryModel": { "type": "string" },
+        "fallbackModel": { "type": "string" },
+        "thinkingLevel": { "type": "string", "enum": ["MINIMAL", "LOW", "MEDIUM", "HIGH"] },
+        "temperature": { "type": "number" },
+        "maxOutputTokens": { "type": "integer" },
+        "contextWindowTokens": { "type": "integer" },
+        "systemPrompt": { "type": "string" },
+        "behavioralRules": { "type": "string" },
+        "responseTone": { "type": "string", "enum": ["PROFESSIONAL", "FRIENDLY", "CONCISE", "TECHNICAL"] },
+        "memoryShortTermEnabled": { "type": "boolean" },
+        "memoryLongTermEnabled": { "type": "boolean" },
+        "memoryRetentionDays": { "type": "integer" },
+        "allowedTools": { "type": "array" },
+        "allowedPermissions": { "type": "array" },
+        "requireHumanApproval": { "type": "boolean" },
+        "allowBotToBotComms": { "type": "boolean" },
+        "maxExecutionSeconds": { "type": "integer" },
+        "maxRetries": { "type": "integer" },
+        "cpuLimitUnits": { "type": "integer" },
+        "memoryLimitMb": { "type": "integer" },
+        "tokenBudgetMonthly": { "type": "integer" },
+        "maxConcurrentTasks": { "type": "integer" },
+        "storageLimitMb": { "type": "integer" },
+        "networkPolicy": { "type": "string", "enum": ["AI_GATEWAY_ONLY", "RESTRICTED_ALLOWLIST", "NONE"] },
+        "riskLevel": { "type": "string", "enum": ["LOW", "MEDIUM", "HIGH"] },
+        "lifecycleState": {
           "type": "string",
-          "enum": ["SUPPORT", "QA_LOAD", "ANALYTICS", "MONITORING", "ASSISTANT", "WORKFLOW"]
+          "enum": ["CREATED", "CONFIGURED", "VALIDATING", "READY", "STARTING", "RUNNING", "IDLE", "PAUSED", "STOPPING", "STOPPED", "FAILED", "RECOVERING", "TERMINATED"]
         },
+        "runtimeSource": { "type": "string", "enum": ["CLIENT_AI_LOGIC", "BACKEND_WORKER_REQUIRED"] },
+        "runtimeVersion": { "type": "string" },
+        "region": { "type": "string", "enum": ["ME_CENTRAL", "EU_WEST", "US_EAST", "ASIA_SOUTH"] },
+        "tasksCompleted": { "type": "integer" },
+        "failedTasks": { "type": "integer" },
+        "tokensUsed": { "type": "integer" },
+        "lastLatencyMs": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId", "name", "description", "category", "language", "tags",
+        "modelProvider", "primaryModel", "fallbackModel", "thinkingLevel",
+        "temperature", "maxOutputTokens", "contextWindowTokens",
+        "systemPrompt", "behavioralRules", "responseTone",
+        "memoryShortTermEnabled", "memoryLongTermEnabled", "memoryRetentionDays",
+        "allowedTools", "allowedPermissions", "requireHumanApproval", "allowBotToBotComms",
+        "maxExecutionSeconds", "maxRetries", "cpuLimitUnits", "memoryLimitMb",
+        "tokenBudgetMonthly", "maxConcurrentTasks", "storageLimitMb",
+        "networkPolicy", "riskLevel", "lifecycleState", "runtimeSource",
+        "runtimeVersion", "region", "tasksCompleted", "failedTasks",
+        "tokensUsed", "lastLatencyMs", "createdAt", "updatedAt"
+      ]
+    },
+    "AgentMemoryEntry": {
+      "title": "Agent Isolated Memory Entry",
+      "description": "Scoped memory item isolated strictly inside one agent's namespace.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "agentId": { "type": "string" },
+        "namespace": { "type": "string", "enum": ["CONVERSATION", "TASK", "KNOWLEDGE", "STRUCTURED"] },
+        "key": { "type": "string" },
+        "content": { "type": "string" },
+        "version": { "type": "integer" },
+        "retentionDays": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "agentId", "namespace", "key", "content", "version", "retentionDays", "createdAt", "updatedAt"]
+    },
+    "AgentTask": {
+      "title": "Agent Execution Task",
+      "description": "Independent task item executed by one autonomous agent with measured latency and real execution trace.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "agentId": { "type": "string" },
+        "title": { "type": "string" },
+        "promptInput": { "type": "string" },
+        "status": { "type": "string", "enum": ["QUEUED", "PLANNING", "EXECUTING", "VALIDATING", "COMPLETED", "FAILED", "CANCELLED", "DEAD_LETTER"] },
+        "planSummary": { "type": "string" },
+        "resultOutput": { "type": "string" },
+        "errorMessage": { "type": "string" },
+        "retryCount": { "type": "integer" },
+        "maxRetries": { "type": "integer" },
+        "measuredLatencyMs": { "type": "integer" },
+        "estimatedTokens": { "type": "integer" },
+        "modelUsed": { "type": "string" },
+        "correlationId": { "type": "string" },
+        "measurementSource": { "type": "string", "enum": ["MEASURED_CLIENT_AI", "PENDING_WORKER"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "agentId", "title", "promptInput", "status", "retryCount", "maxRetries", "measuredLatencyMs", "estimatedTokens", "correlationId", "measurementSource", "createdAt", "updatedAt"]
+    },
+    "AgentMessage": {
+      "title": "Inter-Agent Correlated Message",
+      "description": "Optional authenticated bot-to-bot message envelope with size limit, correlation ID, and idempotency key.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "fromAgentId": { "type": "string" },
+        "toAgentId": { "type": "string" },
+        "messageType": { "type": "string", "enum": ["TASK_DELEGATION", "REQUEST", "RESPONSE", "EVENT"] },
+        "correlationId": { "type": "string" },
+        "idempotencyKey": { "type": "string" },
+        "payload": { "type": "string" },
+        "status": { "type": "string", "enum": ["SENT", "ACKNOWLEDGED", "PROCESSED", "REJECTED", "EXPIRED"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "fromAgentId", "toAgentId", "messageType", "correlationId", "idempotencyKey", "payload", "status", "createdAt"]
+    },
+    "BotFleet": {
+      "title": "Bot Fleet Blueprint",
+      "description": "Parametric fleet definition representing scalable bot configuration templates (no fabricated telemetry).",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "name": { "type": "string" },
+        "description": { "type": "string" },
+        "category": { "type": "string", "enum": ["SUPPORT", "QA_LOAD", "ANALYTICS", "MONITORING", "ASSISTANT", "WORKFLOW"] },
         "prefix": { "type": "string" },
         "targetCount": { "type": "integer" },
-        "status": {
-          "type": "string",
-          "enum": ["ACTIVE", "PAUSED", "ARCHIVED"]
-        },
-        "region": {
-          "type": "string",
-          "enum": ["ME_CENTRAL", "EU_WEST", "US_EAST", "ASIA_SOUTH"]
-        },
-        "responseTone": {
-          "type": "string",
-          "enum": ["PROFESSIONAL", "FRIENDLY", "CONCISE", "TECHNICAL"]
-        },
+        "status": { "type": "string", "enum": ["ACTIVE", "PAUSED", "ARCHIVED"] },
+        "region": { "type": "string", "enum": ["ME_CENTRAL", "EU_WEST", "US_EAST", "ASIA_SOUTH"] },
+        "responseTone": { "type": "string", "enum": ["PROFESSIONAL", "FRIENDLY", "CONCISE", "TECHNICAL"] },
         "systemPrompt": { "type": "string" },
         "rateLimitPerMin": { "type": "integer" },
         "concurrency": { "type": "integer" },
@@ -83,79 +166,75 @@
         "avgLatencyMs": { "type": "integer" },
         "tasksCompleted": { "type": "integer" },
         "errorCount": { "type": "integer" },
-        "personaTags": {
-          "type": "array",
-          "description": "Up to 10 short Arabic or English tags describing bot variations."
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp written with FieldValue.serverTimestamp()."
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp written with FieldValue.serverTimestamp()."
-        }
+        "personaTags": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": [
-        "userId",
-        "name",
-        "description",
-        "category",
-        "prefix",
-        "targetCount",
-        "status",
-        "region",
-        "responseTone",
-        "systemPrompt",
-        "rateLimitPerMin",
-        "concurrency",
-        "timeoutSeconds",
-        "seed",
-        "successRate",
-        "avgLatencyMs",
-        "tasksCompleted",
-        "errorCount",
-        "personaTags",
-        "createdAt",
-        "updatedAt"
+        "userId", "name", "description", "category", "prefix", "targetCount",
+        "status", "region", "responseTone", "systemPrompt", "rateLimitPerMin",
+        "concurrency", "timeoutSeconds", "seed", "successRate", "avgLatencyMs",
+        "tasksCompleted", "errorCount", "personaTags", "createdAt", "updatedAt"
       ]
+    },
+    "PromptTemplate": {
+      "title": "Custom Prompt Template",
+      "description": "Reusable prompt template with {{variable}} placeholders for automatic Gemini AI bot generation.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "title": { "type": "string" },
+        "category": { "type": "string", "enum": ["SUPPORT", "QA_LOAD", "ANALYTICS", "MONITORING", "ASSISTANT", "WORKFLOW"] },
+        "templateBody": { "type": "string" },
+        "variables": { "type": "array" },
+        "defaultBatchSize": { "type": "integer" },
+        "usageCount": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "title", "category", "templateBody", "variables", "defaultBatchSize", "usageCount", "createdAt", "updatedAt"]
+    },
+    "AuditLog": {
+      "title": "Tamper-Resistant Audit Log",
+      "description": "Append-only security and lifecycle audit events.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "actorUid": { "type": "string" },
+        "action": { "type": "string" },
+        "targetType": { "type": "string", "enum": ["AGENT", "FLEET", "TEMPLATE", "MEMORY", "TASK", "MESSAGE", "ACCOUNT", "SECURITY"] },
+        "targetId": { "type": "string" },
+        "result": { "type": "string", "enum": ["SUCCESS", "DENIED", "FAILED"] },
+        "correlationId": { "type": "string" },
+        "summary": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "actorUid", "action", "targetType", "targetId", "result", "correlationId", "summary", "createdAt"]
     },
     "FleetLog": {
       "title": "Fleet Activity Log",
-      "description": "Audit log of fleet lifecycle events such as creation, pause, resume, updates, and AI generation.",
+      "description": "Append-only activity log for fleet blueprint changes.",
       "type": "object",
       "properties": {
         "userId": { "type": "string" },
         "fleetId": { "type": "string" },
         "fleetName": { "type": "string" },
-        "action": {
-          "type": "string",
-          "enum": ["CREATED", "ACTIVATED", "PAUSED", "UPDATED", "ARCHIVED", "EXPORTED", "AI_GENERATED"]
-        },
+        "action": { "type": "string", "enum": ["CREATED", "ACTIVATED", "PAUSED", "UPDATED", "ARCHIVED", "EXPORTED", "AI_GENERATED"] },
         "summary": { "type": "string" },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp written with FieldValue.serverTimestamp()."
-        }
+        "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["userId", "fleetId", "fleetName", "action", "summary", "createdAt"]
     }
   },
   "firestore": {
-    "/users/{userId}": {
-      "schema": { "$ref": "#/entities/SubscriberProfile" },
-      "description": "Owner-only subscriber profile and quota configuration."
-    },
-    "/users/{userId}/botFleets/{fleetId}": {
-      "schema": { "$ref": "#/entities/BotFleet" },
-      "description": "Owner-isolated parametric bot fleets and performance metrics."
-    },
-    "/users/{userId}/fleetLogs/{logId}": {
-      "schema": { "$ref": "#/entities/FleetLog" },
-      "description": "Owner-isolated activity logs for bot fleet management."
-    }
+    "/users/{userId}": { "schema": { "$ref": "#/entities/SubscriberProfile" } },
+    "/users/{userId}/agents/{agentId}": { "schema": { "$ref": "#/entities/AutonomousAgent" } },
+    "/users/{userId}/agents/{agentId}/memory/{entryId}": { "schema": { "$ref": "#/entities/AgentMemoryEntry" } },
+    "/users/{userId}/agents/{agentId}/tasks/{taskId}": { "schema": { "$ref": "#/entities/AgentTask" } },
+    "/users/{userId}/agents/{agentId}/messages/{messageId}": { "schema": { "$ref": "#/entities/AgentMessage" } },
+    "/users/{userId}/botFleets/{fleetId}": { "schema": { "$ref": "#/entities/BotFleet" } },
+    "/users/{userId}/promptTemplates/{templateId}": { "schema": { "$ref": "#/entities/PromptTemplate" } },
+    "/users/{userId}/auditLogs/{logId}": { "schema": { "$ref": "#/entities/AuditLog" } },
+    "/users/{userId}/fleetLogs/{logId}": { "schema": { "$ref": "#/entities/FleetLog" } }
   }
 }

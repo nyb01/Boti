@@ -105,6 +105,32 @@ class BotFactoryRepository(
         )
     }
 
+    fun observePromptTemplates(userId: String): Flow<List<PromptTemplate>> = flow {
+        val uid = requireUserId(userId)
+        val path = "users/$uid/promptTemplates"
+        emitAll(
+            db.collection("users").document(uid).collection("promptTemplates")
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(
+                        PromptTemplate::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).sortedByDescending { it.updatedAt?.seconds ?: it.createdAt?.seconds ?: 0L }
+                }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val toLog = firestoreError ?: (error as? Exception)
+                    if (toLog != null && auth.currentUser?.uid == uid) {
+                        handleFirestoreError(toLog, OperationType.LIST, path)
+                    }
+                    throw error
+                }
+        )
+    }
+
     fun observeLogs(userId: String): Flow<List<FleetLog>> = flow {
         val uid = requireUserId(userId)
         val path = "users/$uid/fleetLogs"
@@ -133,25 +159,23 @@ class BotFactoryRepository(
         )
     }
 
-    suspend fun ensureProfile(
-        userId: String,
-        displayName: String,
-        email: String?
-    ): Result<Unit> {
+    suspend fun ensureProfile(userId: String, displayName: String, email: String?): Result<Unit> {
         val path = "users/$userId"
         return try {
             val uid = requireUserId(userId)
             val docRef = db.collection("users").document(uid)
             val snap = docRef.get().await()
             if (!snap.exists()) {
-                val safeName = displayName.trim().ifBlank { "مشترك مصنع البوتات" }.take(80)
+                val safeName = displayName.trim().ifBlank { "Boti User" }.take(80)
                 val payload = mutableMapOf<String, Any>(
                     "userId" to uid,
                     "displayName" to safeName,
-                    "plan" to SubscriptionPlan.PRO.name,
-                    "monthlyBotQuota" to SubscriptionPlan.PRO.quota,
+                    "plan" to SubscriptionPlan.FREE.name,
+                    "monthlyBotQuota" to SubscriptionPlan.FREE.quota,
                     "totalBotsGenerated" to 0L,
                     "defaultRegion" to BotRegion.ME_CENTRAL.name,
+                    "preferredTheme" to AppThemeMode.DARK.name,
+                    "preferredLanguage" to AppLanguage.AR.name,
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
@@ -170,18 +194,12 @@ class BotFactoryRepository(
         }
     }
 
-    suspend fun updateSubscriptionPlan(
-        userId: String,
-        plan: SubscriptionPlan,
-        defaultRegion: BotRegion
-    ): Result<Unit> {
+    suspend fun updateDefaultRegion(userId: String, defaultRegion: BotRegion): Result<Unit> {
         val path = "users/$userId"
         return try {
             val uid = requireUserId(userId)
             db.collection("users").document(uid).update(
                 mapOf(
-                    "plan" to plan.name,
-                    "monthlyBotQuota" to plan.quota,
                     "defaultRegion" to defaultRegion.name,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
@@ -195,17 +213,62 @@ class BotFactoryRepository(
         }
     }
 
-    suspend fun syncTotalBotsGenerated(userId: String, totalBots: Long): Result<Unit> {
-        val path = "users/$userId"
+    suspend fun createPromptTemplate(userId: String, draft: PromptTemplateDraft): Result<String> {
+        var docPath = "users/$userId/promptTemplates"
         return try {
             val uid = requireUserId(userId)
-            val clamped = totalBots.coerceIn(0L, 100_000_000L)
-            db.collection("users").document(uid).update(
+            val cleanTitle = draft.title.trim().take(80)
+            require(cleanTitle.length >= 2) { "عنوان القالب يجب أن يكون حرفين على الأقل." }
+            val cleanBody = draft.templateBody.trim().take(2000)
+            require(cleanBody.length >= 10) { "نص القالب قصير جداً (10 أحرف على الأقل)." }
+            val vars = PromptTemplateEngine.extractVariables(cleanBody).take(12)
+            val batchSize = draft.defaultBatchSize.coerceIn(1, 5).toLong()
+
+            val docRef = db.collection("users").document(uid).collection("promptTemplates").document()
+            docPath = docRef.path
+            docRef.set(
                 mapOf(
-                    "totalBotsGenerated" to clamped,
+                    "userId" to uid,
+                    "title" to cleanTitle,
+                    "category" to draft.category.name,
+                    "templateBody" to cleanBody,
+                    "variables" to vars,
+                    "defaultBatchSize" to batchSize,
+                    "usageCount" to 0L,
+                    "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
+            Result.success(docRef.id)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updatePromptTemplate(userId: String, templateId: String, draft: PromptTemplateDraft): Result<Unit> {
+        val path = "users/$userId/promptTemplates/$templateId"
+        return try {
+            val uid = requireUserId(userId)
+            val cleanTitle = draft.title.trim().take(80)
+            require(cleanTitle.length >= 2) { "عنوان القالب يجب أن يكون حرفين على الأقل." }
+            val cleanBody = draft.templateBody.trim().take(2000)
+            require(cleanBody.length >= 10) { "نص القالب قصير جداً (10 أحرف على الأقل)." }
+            val vars = PromptTemplateEngine.extractVariables(cleanBody).take(12)
+
+            db.collection("users").document(uid).collection("promptTemplates").document(templateId)
+                .update(
+                    mapOf(
+                        "title" to cleanTitle,
+                        "category" to draft.category.name,
+                        "templateBody" to cleanBody,
+                        "variables" to vars,
+                        "defaultBatchSize" to draft.defaultBatchSize.coerceIn(1, 5).toLong(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -213,6 +276,50 @@ class BotFactoryRepository(
             handleFirestoreError(e, OperationType.UPDATE, path)
             Result.failure(e)
         }
+    }
+
+    suspend fun incrementTemplateUsage(userId: String, templateId: String): Result<Unit> {
+        val path = "users/$userId/promptTemplates/$templateId"
+        return try {
+            val uid = requireUserId(userId)
+            if (templateId.isBlank()) return Result.success(Unit)
+            db.collection("users").document(uid).collection("promptTemplates").document(templateId)
+                .update(
+                    mapOf(
+                        "usageCount" to FieldValue.increment(1L),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deletePromptTemplate(userId: String, templateId: String): Result<Unit> {
+        val path = "users/$userId/promptTemplates/$templateId"
+        return try {
+            val uid = requireUserId(userId)
+            db.collection("users").document(uid).collection("promptTemplates").document(templateId)
+                .delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun seedStarterPromptTemplates(userId: String): Result<Unit> {
+        for (draft in PromptTemplateEngine.starterTemplates) {
+            val res = createPromptTemplate(userId, draft)
+            if (res.isFailure) return Result.failure(res.exceptionOrNull() ?: Exception("تعذر حفظ القوالب."))
+        }
+        return Result.success(Unit)
     }
 
     suspend fun createFleet(userId: String, draft: FleetDraft): Result<String> {
@@ -233,41 +340,33 @@ class BotFactoryRepository(
             val cleanTags = draft.personaTags.map { it.trim().take(32) }.filter { it.isNotEmpty() }.take(10)
             val seed = abs(Random.nextInt(10_000, 999_999)).toLong()
 
-            val initialLatency = (95L + (cleanTimeout * 2L) + Random.nextLong(0L, 85L)).coerceIn(40L, 1200L)
-            val initialSuccess = (98.4 + Random.nextDouble(0.0, 1.4)).let {
-                ((it * 10.0).toInt()) / 10.0
-            }.coerceIn(90.0, 99.9)
-            val initialTasks = if (draft.status == BotStatus.ACTIVE) {
-                (cleanCount.coerceAtMost(2_000_000L) / 12L).coerceAtLeast(120L)
-            } else 0L
-            val initialErrors = (initialTasks * ((100.0 - initialSuccess) / 100.0)).toLong().coerceAtLeast(0L)
-
             val docRef = db.collection("users").document(uid).collection("botFleets").document()
             docPath = docRef.path
-            val payload = mapOf(
-                "userId" to uid,
-                "name" to cleanName,
-                "description" to draft.description.trim().take(400),
-                "category" to draft.category.name,
-                "prefix" to cleanPrefix,
-                "targetCount" to cleanCount,
-                "status" to draft.status.name,
-                "region" to draft.region.name,
-                "responseTone" to draft.responseTone.name,
-                "systemPrompt" to draft.systemPrompt.trim().take(1500),
-                "rateLimitPerMin" to cleanRate,
-                "concurrency" to cleanConcurrency,
-                "timeoutSeconds" to cleanTimeout,
-                "seed" to seed,
-                "successRate" to initialSuccess,
-                "avgLatencyMs" to initialLatency,
-                "tasksCompleted" to initialTasks,
-                "errorCount" to initialErrors,
-                "personaTags" to cleanTags,
-                "createdAt" to FieldValue.serverTimestamp(),
-                "updatedAt" to FieldValue.serverTimestamp()
-            )
-            docRef.set(payload).await()
+            docRef.set(
+                mapOf(
+                    "userId" to uid,
+                    "name" to cleanName,
+                    "description" to draft.description.trim().take(400),
+                    "category" to draft.category.name,
+                    "prefix" to cleanPrefix,
+                    "targetCount" to cleanCount,
+                    "status" to draft.status.name,
+                    "region" to draft.region.name,
+                    "responseTone" to draft.responseTone.name,
+                    "systemPrompt" to draft.systemPrompt.trim().take(1500),
+                    "rateLimitPerMin" to cleanRate,
+                    "concurrency" to cleanConcurrency,
+                    "timeoutSeconds" to cleanTimeout,
+                    "seed" to seed,
+                    "successRate" to 0.0,
+                    "avgLatencyMs" to 0L,
+                    "tasksCompleted" to 0L,
+                    "errorCount" to 0L,
+                    "personaTags" to cleanTags,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
 
             val action = if (draft.fromAi) LogAction.AI_GENERATED else LogAction.CREATED
             logActivity(
@@ -286,37 +385,19 @@ class BotFactoryRepository(
         }
     }
 
-    suspend fun toggleFleetStatus(
-        userId: String,
-        fleetId: String,
-        fleetName: String,
-        newStatus: BotStatus
-    ): Result<Unit> {
+    suspend fun toggleFleetStatus(userId: String, fleetId: String, fleetName: String, newStatus: BotStatus): Result<Unit> {
         val path = "users/$userId/botFleets/$fleetId"
         return try {
             val uid = requireUserId(userId)
-            require(fleetId.isNotBlank()) { "معرّف الأسطول غير صالح." }
-            db.collection("users").document(uid)
-                .collection("botFleets").document(fleetId)
-                .update(
-                    mapOf(
-                        "status" to newStatus.name,
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                ).await()
-
-            val logAction = when (newStatus) {
+            db.collection("users").document(uid).collection("botFleets").document(fleetId)
+                .update(mapOf("status" to newStatus.name, "updatedAt" to FieldValue.serverTimestamp()))
+                .await()
+            val action = when (newStatus) {
                 BotStatus.ACTIVE -> LogAction.ACTIVATED
                 BotStatus.PAUSED -> LogAction.PAUSED
                 BotStatus.ARCHIVED -> LogAction.ARCHIVED
             }
-            logActivity(
-                uid = uid,
-                fleetId = fleetId,
-                fleetName = fleetName.take(80).ifBlank { "أسطول" },
-                action = logAction,
-                summary = "تم تغيير الحالة إلى ${newStatus.arabicLabel}"
-            )
+            logActivity(uid, fleetId, fleetName.take(80).ifBlank { "أسطول" }, action, "تم تغيير الحالة إلى ${newStatus.arabicLabel}")
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -326,15 +407,10 @@ class BotFactoryRepository(
         }
     }
 
-    suspend fun updateFleetSettings(
-        userId: String,
-        fleetId: String,
-        draft: FleetDraft
-    ): Result<Unit> {
+    suspend fun updateFleetSettings(userId: String, fleetId: String, draft: FleetDraft): Result<Unit> {
         val path = "users/$userId/botFleets/$fleetId"
         return try {
             val uid = requireUserId(userId)
-            require(fleetId.isNotBlank()) { "معرّف الأسطول غير صالح." }
             val cleanName = draft.name.trim().take(80)
             require(cleanName.length >= 2) { "اسم الأسطول يجب أن يتكون من حرفين على الأقل." }
             val cleanPrefix = draft.prefix.trim().uppercase()
@@ -344,8 +420,7 @@ class BotFactoryRepository(
                 .let { if (it.length < 2) "${it}X" else it }
             val cleanTags = draft.personaTags.map { it.trim().take(32) }.filter { it.isNotEmpty() }.take(10)
 
-            db.collection("users").document(uid)
-                .collection("botFleets").document(fleetId)
+            db.collection("users").document(uid).collection("botFleets").document(fleetId)
                 .update(
                     mapOf(
                         "name" to cleanName,
@@ -364,14 +439,7 @@ class BotFactoryRepository(
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 ).await()
-
-            logActivity(
-                uid = uid,
-                fleetId = fleetId,
-                fleetName = cleanName,
-                action = LogAction.UPDATED,
-                summary = "تم تحديث إعدادات الأسطول (${BotGeneratorEngine.formatCompactCount(draft.targetCount)} بوت)"
-            )
+            logActivity(uid, fleetId, cleanName, LogAction.UPDATED, "تم تحديث إعدادات الأسطول (${BotGeneratorEngine.formatCompactCount(draft.targetCount)} بوت)")
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -385,17 +453,8 @@ class BotFactoryRepository(
         val path = "users/$userId/botFleets/$fleetId"
         return try {
             val uid = requireUserId(userId)
-            require(fleetId.isNotBlank()) { "معرّف الأسطول غير صالح." }
-            db.collection("users").document(uid)
-                .collection("botFleets").document(fleetId)
-                .delete().await()
-            logActivity(
-                uid = uid,
-                fleetId = fleetId,
-                fleetName = fleetName.take(80).ifBlank { "أسطول" },
-                action = LogAction.ARCHIVED,
-                summary = "تم حذف الأسطول من لوحة التحكم"
-            )
+            db.collection("users").document(uid).collection("botFleets").document(fleetId).delete().await()
+            logActivity(uid, fleetId, fleetName.take(80).ifBlank { "أسطول" }, LogAction.ARCHIVED, "تم حذف الأسطول من لوحة التحكم")
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -408,13 +467,7 @@ class BotFactoryRepository(
     suspend fun recordExportLog(userId: String, fleet: BotFleet): Result<Unit> {
         return try {
             val uid = requireUserId(userId)
-            logActivity(
-                uid = uid,
-                fleetId = fleet.id,
-                fleetName = fleet.name.take(80),
-                action = LogAction.EXPORTED,
-                summary = "تم تصدير عينة إعدادات JSON للأسطول"
-            )
+            logActivity(uid, fleet.id, fleet.name.take(80), LogAction.EXPORTED, "تم تصدير عينة إعدادات JSON للأسطول")
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e

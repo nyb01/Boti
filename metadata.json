@@ -1,6 +1,6 @@
 {
-  "name": "مصنع البوتات",
-  "description": "لوحة تحكم متكاملة للمشتركين لتوليد وإدارة ملايين البوتات وقوالب الأتمتة بالذكاء الاصطناعي مع إحصائيات الأداء.",
+  "name": "Boti",
+  "description": "Autonomous AI agent control platform to create, configure, operate, and monitor independent AI bots with isolated memory, validated lifecycle states, and zero-trust security.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

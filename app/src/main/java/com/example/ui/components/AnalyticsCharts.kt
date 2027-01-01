@@ -52,10 +52,7 @@ import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 
 @Composable
-fun StatusBadgePill(
-    status: BotStatus,
-    modifier: Modifier = Modifier
-) {
+fun StatusBadgePill(status: BotStatus, modifier: Modifier = Modifier) {
     val (bg, fg, dot) = when (status) {
         BotStatus.ACTIVE -> Triple(EmeraldContainer, EmeraldActive, EmeraldActive)
         BotStatus.PAUSED -> Triple(AmberContainer, AmberPaused, AmberPaused)
@@ -71,18 +68,8 @@ fun StatusBadgePill(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            Box(
-                modifier = Modifier
-                    .size(6.dp)
-                    .clip(CircleShape)
-                    .background(dot)
-            )
-            Text(
-                text = status.arabicLabel,
-                style = MaterialTheme.typography.labelSmall,
-                color = fg,
-                fontWeight = FontWeight.SemiBold
-            )
+            Box(modifier = Modifier.size(6.dp).clip(CircleShape).background(dot))
+            Text(status.arabicLabel, style = MaterialTheme.typography.labelSmall, color = fg, fontWeight = FontWeight.SemiBold)
         }
     }
 }
@@ -101,66 +88,23 @@ fun KpiMetricCard(
         shape = RoundedCornerShape(18.dp),
         modifier = modifier.border(1.dp, BorderSubtle, RoundedCornerShape(18.dp))
     ) {
-        Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = TextSecondary
-                )
-                Box(
-                    modifier = Modifier
-                        .size(30.dp)
-                        .clip(RoundedCornerShape(9.dp))
-                        .background(accent.copy(alpha = 0.14f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = null,
-                        tint = accent,
-                        modifier = Modifier.size(16.dp)
-                    )
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text(title, style = MaterialTheme.typography.labelMedium, color = TextSecondary)
+                Box(modifier = Modifier.size(30.dp).clip(RoundedCornerShape(9.dp)).background(accent.copy(alpha = 0.14f)), contentAlignment = Alignment.Center) {
+                    Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(16.dp))
                 }
             }
-            Text(
-                text = value,
-                style = MaterialTheme.typography.headlineMedium.copy(
-                    fontFamily = MonoFontFamily,
-                    fontWeight = FontWeight.Bold
-                ),
-                color = TextPrimary,
-                maxLines = 1
-            )
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.labelSmall,
-                color = accent,
-                maxLines = 1
-            )
+            Text(value, style = MaterialTheme.typography.headlineMedium.copy(fontFamily = MonoFontFamily, fontWeight = FontWeight.Bold), color = TextPrimary, maxLines = 1)
+            Text(subtitle, style = MaterialTheme.typography.labelSmall, color = accent, maxLines = 1)
         }
     }
 }
 
 @Composable
-fun ThroughputLineChart(
-    series: List<Float>,
-    accent: Color = CyanPrimary,
-    modifier: Modifier = Modifier
-) {
+fun ThroughputLineChart(series: List<Float>, accent: Color = CyanPrimary, modifier: Modifier = Modifier) {
     val safeSeries = if (series.size >= 2) series else listOf(10f, 18f, 14f, 24f, 21f, 30f)
-    Canvas(
-        modifier = modifier
-            .fillMaxWidth()
-            .height(140.dp)
-    ) {
+    Canvas(modifier = modifier.fillMaxWidth().height(140.dp)) {
         val w = size.width
         val h = size.height
         val padTop = 12.dp.toPx()
@@ -170,25 +114,15 @@ fun ThroughputLineChart(
         val minVal = (safeSeries.minOrNull() ?: 0f) * 0.7f
         val span = (maxVal - minVal).coerceAtLeast(1f)
 
-        // Subtle horizontal grid lines
         for (g in 0..3) {
             val y = padTop + usableH * (g / 3f)
-            drawLine(
-                color = BorderSubtle.copy(alpha = 0.55f),
-                start = Offset(0f, y),
-                end = Offset(w, y),
-                strokeWidth = 1.dp.toPx()
-            )
+            drawLine(BorderSubtle.copy(alpha = 0.55f), Offset(0f, y), Offset(w, y), 1.dp.toPx())
         }
 
         val stepX = w / (safeSeries.size - 1).coerceAtLeast(1)
         val points = safeSeries.mapIndexed { idx, v ->
-            val x = idx * stepX
-            val normalized = ((v - minVal) / span).coerceIn(0f, 1f)
-            val y = padTop + usableH * (1f - normalized)
-            Offset(x, y)
+            Offset(idx * stepX, padTop + usableH * (1f - ((v - minVal) / span).coerceIn(0f, 1f)))
         }
-
         val linePath = Path().apply {
             moveTo(points.first().x, points.first().y)
             for (i in 1 until points.size) {
@@ -198,129 +132,44 @@ fun ThroughputLineChart(
                 cubicTo(midX, prev.y, midX, curr.y, curr.x, curr.y)
             }
         }
-
         val fillPath = Path().apply {
             addPath(linePath)
             lineTo(points.last().x, h - padBottom)
             lineTo(points.first().x, h - padBottom)
             close()
         }
-
-        drawPath(
-            path = fillPath,
-            brush = Brush.verticalGradient(
-                colors = listOf(accent.copy(alpha = 0.34f), accent.copy(alpha = 0.01f)),
-                startY = padTop,
-                endY = h - padBottom
-            )
-        )
-
-        drawPath(
-            path = linePath,
-            color = accent,
-            style = Stroke(width = 2.6.dp.toPx(), cap = StrokeCap.Round)
-        )
-
-        val lastPt = points.last()
-        drawCircle(color = accent.copy(alpha = 0.25f), radius = 9.dp.toPx(), center = lastPt)
-        drawCircle(color = accent, radius = 4.dp.toPx(), center = lastPt)
+        drawPath(fillPath, Brush.verticalGradient(listOf(accent.copy(alpha = 0.34f), accent.copy(alpha = 0.01f)), padTop, h - padBottom))
+        drawPath(linePath, accent, style = Stroke(2.6.dp.toPx(), cap = StrokeCap.Round))
+        drawCircle(accent.copy(alpha = 0.25f), 9.dp.toPx(), points.last())
+        drawCircle(accent, 4.dp.toPx(), points.last())
     }
 }
 
 @Composable
-fun StatusDonutBreakdown(
-    activeBots: Long,
-    pausedBots: Long,
-    archivedBots: Long,
-    modifier: Modifier = Modifier
-) {
+fun StatusDonutBreakdown(activeBots: Long, pausedBots: Long, archivedBots: Long, modifier: Modifier = Modifier) {
     val total = (activeBots + pausedBots + archivedBots).coerceAtLeast(1L).toFloat()
     val activeSweep = (activeBots / total) * 360f
     val pausedSweep = (pausedBots / total) * 360f
     val archivedSweep = (archivedBots / total) * 360f
 
-    Row(
-        modifier = modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(20.dp)
-    ) {
-        Box(
-            modifier = Modifier.size(116.dp),
-            contentAlignment = Alignment.Center
-        ) {
+    Row(modifier = modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+        Box(modifier = Modifier.size(116.dp), contentAlignment = Alignment.Center) {
             Canvas(modifier = Modifier.size(116.dp)) {
-                val strokeWidth = 14.dp.toPx()
-                val arcSize = Size(size.width - strokeWidth, size.height - strokeWidth)
-                val topLeft = Offset(strokeWidth / 2f, strokeWidth / 2f)
-
-                drawArc(
-                    color = SurfaceElevated,
-                    startAngle = 0f,
-                    sweepAngle = 360f,
-                    useCenter = false,
-                    topLeft = topLeft,
-                    size = arcSize,
-                    style = Stroke(width = strokeWidth, cap = StrokeCap.Round)
-                )
-
+                val sw = 14.dp.toPx()
+                val arcSize = Size(size.width - sw, size.height - sw)
+                val tl = Offset(sw / 2f, sw / 2f)
+                drawArc(SurfaceElevated, 0f, 360f, false, tl, arcSize, style = Stroke(sw, cap = StrokeCap.Round))
                 var start = -90f
-                if (activeSweep > 0f) {
-                    drawArc(
-                        color = EmeraldActive,
-                        startAngle = start,
-                        sweepAngle = activeSweep,
-                        useCenter = false,
-                        topLeft = topLeft,
-                        size = arcSize,
-                        style = Stroke(width = strokeWidth, cap = StrokeCap.Butt)
-                    )
-                    start += activeSweep
-                }
-                if (pausedSweep > 0f) {
-                    drawArc(
-                        color = AmberPaused,
-                        startAngle = start,
-                        sweepAngle = pausedSweep,
-                        useCenter = false,
-                        topLeft = topLeft,
-                        size = arcSize,
-                        style = Stroke(width = strokeWidth, cap = StrokeCap.Butt)
-                    )
-                    start += pausedSweep
-                }
-                if (archivedSweep > 0f) {
-                    drawArc(
-                        color = SlateArchived,
-                        startAngle = start,
-                        sweepAngle = archivedSweep,
-                        useCenter = false,
-                        topLeft = topLeft,
-                        size = arcSize,
-                        style = Stroke(width = strokeWidth, cap = StrokeCap.Butt)
-                    )
-                }
+                if (activeSweep > 0f) { drawArc(EmeraldActive, start, activeSweep, false, tl, arcSize, style = Stroke(sw)); start += activeSweep }
+                if (pausedSweep > 0f) { drawArc(AmberPaused, start, pausedSweep, false, tl, arcSize, style = Stroke(sw)); start += pausedSweep }
+                if (archivedSweep > 0f) { drawArc(SlateArchived, start, archivedSweep, false, tl, arcSize, style = Stroke(sw)) }
             }
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(
-                    text = BotGeneratorEngine.formatCompactCount(activeBots + pausedBots + archivedBots),
-                    style = MaterialTheme.typography.titleMedium.copy(
-                        fontFamily = MonoFontFamily,
-                        fontWeight = FontWeight.Bold
-                    ),
-                    color = TextPrimary
-                )
-                Text(
-                    text = "الإجمالي",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = TextSecondary
-                )
+                Text(BotGeneratorEngine.formatCompactCount(activeBots + pausedBots + archivedBots), style = MaterialTheme.typography.titleMedium.copy(fontFamily = MonoFontFamily, fontWeight = FontWeight.Bold), color = TextPrimary)
+                Text("الإجمالي", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
             }
         }
-
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             LegendItem("نشط", BotGeneratorEngine.formatCompactCount(activeBots), EmeraldActive)
             LegendItem("متوقف", BotGeneratorEngine.formatCompactCount(pausedBots), AmberPaused)
             LegendItem("مؤرشف", BotGeneratorEngine.formatCompactCount(archivedBots), SlateArchived)
@@ -330,82 +179,36 @@ fun StatusDonutBreakdown(
 
 @Composable
 private fun LegendItem(label: String, count: String, color: Color) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(10.dp)
-                    .clip(CircleShape)
-                    .background(color)
-            )
-            Text(text = label, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Box(modifier = Modifier.size(10.dp).clip(CircleShape).background(color))
+            Text(label, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
         }
-        Text(
-            text = count,
-            style = MaterialTheme.typography.labelLarge.copy(fontFamily = MonoFontFamily),
-            color = TextPrimary
-        )
+        Text(count, style = MaterialTheme.typography.labelLarge.copy(fontFamily = MonoFontFamily), color = TextPrimary)
     }
 }
 
 @Composable
-fun CategoryDistributionBars(
-    fleets: List<BotFleet>,
-    modifier: Modifier = Modifier
-) {
+fun CategoryDistributionBars(fleets: List<BotFleet>, modifier: Modifier = Modifier) {
     val grouped = BotCategory.entries
         .map { cat -> cat to fleets.filter { it.parsedCategory == cat }.sumOf { it.targetCount } }
         .filter { it.second > 0L }
         .sortedByDescending { it.second }
-
     val maxCount = grouped.maxOfOrNull { it.second }?.coerceAtLeast(1L) ?: 1L
     val colors = listOf(CyanPrimary, IndigoSecondary, EmeraldActive, AmberPaused)
 
-    Column(
-        modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
+    Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         grouped.forEachIndexed { idx, (cat, count) ->
             val ratio = (count.toFloat() / maxCount.toFloat()).coerceIn(0.05f, 1f)
             val color = colors[idx % colors.size]
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(
-                        text = cat.arabicLabel,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = TextPrimary
-                    )
-                    Text(
-                        text = BotGeneratorEngine.formatCompactCount(count),
-                        style = MaterialTheme.typography.labelMedium.copy(fontFamily = MonoFontFamily),
-                        color = color
-                    )
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text(cat.arabicLabel, style = MaterialTheme.typography.bodySmall, color = TextPrimary)
+                    Text(BotGeneratorEngine.formatCompactCount(count), style = MaterialTheme.typography.labelMedium.copy(fontFamily = MonoFontFamily), color = color)
                 }
-                Canvas(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(8.dp)
-                ) {
-                    drawRoundRect(
-                        color = SurfaceElevated,
-                        cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx()),
-                        size = size
-                    )
-                    drawRoundRect(
-                        color = color,
-                        cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx()),
-                        size = Size(size.width * ratio, size.height)
-                    )
+                Canvas(modifier = Modifier.fillMaxWidth().height(8.dp)) {
+                    drawRoundRect(SurfaceElevated, cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx()), size = size)
+                    drawRoundRect(color, cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx()), size = Size(size.width * ratio, size.height))
                 }
             }
         }

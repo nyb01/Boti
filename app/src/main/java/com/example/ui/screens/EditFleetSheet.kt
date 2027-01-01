@@ -74,7 +74,6 @@ fun EditFleetSheet(
     onSave: (FleetDraft) -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-
     var name by remember(fleet.id) { mutableStateOf(fleet.name) }
     var description by remember(fleet.id) { mutableStateOf(fleet.description) }
     var prefix by remember(fleet.id) { mutableStateOf(fleet.prefix) }
@@ -90,6 +89,15 @@ fun EditFleetSheet(
     var tagsText by remember(fleet.id) { mutableStateOf(fleet.personaTags.joinToString(", ")) }
     var validationError by remember { mutableStateOf<String?>(null) }
 
+    val fieldColors = OutlinedTextFieldDefaults.colors(
+        focusedBorderColor = CyanPrimary,
+        unfocusedBorderColor = BorderSubtle,
+        focusedContainerColor = SurfaceElevated,
+        unfocusedContainerColor = SurfaceElevated,
+        focusedTextColor = TextPrimary,
+        unfocusedTextColor = TextPrimary
+    )
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
@@ -97,42 +105,20 @@ fun EditFleetSheet(
         contentColor = TextPrimary
     ) {
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 28.dp),
+            modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Icon(Icons.Rounded.Tune, contentDescription = null, tint = CyanPrimary)
                     Column {
-                        Text(
-                            text = "تعديل إعدادات الأسطول",
-                            style = MaterialTheme.typography.titleLarge,
-                            color = TextPrimary
-                        )
-                        Text(
-                            text = fleet.prefix,
-                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily),
-                            color = CyanPrimary
-                        )
+                        Text("تعديل إعدادات الأسطول", style = MaterialTheme.typography.titleLarge, color = TextPrimary)
+                        Text(fleet.prefix, style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily), color = CyanPrimary)
                     }
                 }
-                IconButton(onClick = onDismiss) {
-                    Icon(Icons.Rounded.Close, contentDescription = "إغلاق", tint = TextSecondary)
-                }
+                IconButton(onClick = onDismiss) { Icon(Icons.Rounded.Close, contentDescription = "إغلاق", tint = TextSecondary) }
             }
 
-            // Status Selector
             Text("حالة التشغيل", style = MaterialTheme.typography.labelLarge, color = TextPrimary)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 BotStatus.entries.forEach { s ->
@@ -143,283 +129,91 @@ fun EditFleetSheet(
                         label = { Text(s.arabicLabel) },
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = if (s == BotStatus.ACTIVE) EmeraldActive.copy(alpha = 0.2f) else CyanContainer,
-                            selectedLabelColor = if (s == BotStatus.ACTIVE) EmeraldActive else CyanPrimary,
-                            containerColor = SurfaceElevated,
-                            labelColor = TextSecondary
-                        ),
-                        border = FilterChipDefaults.filterChipBorder(
-                            enabled = true,
-                            selected = selected,
-                            borderColor = BorderSubtle,
-                            selectedBorderColor = if (s == BotStatus.ACTIVE) EmeraldActive else CyanPrimary
+                            selectedLabelColor = if (s == BotStatus.ACTIVE) EmeraldActive else CyanPrimary
                         )
                     )
                 }
             }
 
-            val fieldColors = OutlinedTextFieldDefaults.colors(
-                focusedBorderColor = CyanPrimary,
-                unfocusedBorderColor = BorderSubtle,
-                focusedContainerColor = SurfaceElevated,
-                unfocusedContainerColor = SurfaceElevated,
-                focusedTextColor = TextPrimary,
-                unfocusedTextColor = TextPrimary
-            )
-
-            OutlinedTextField(
-                value = name,
-                onValueChange = { name = it.take(80) },
-                label = { Text("اسم الأسطول") },
-                singleLine = true,
-                shape = RoundedCornerShape(14.dp),
-                colors = fieldColors,
-                modifier = Modifier.fillMaxWidth().testTag("edit_fleet_name_input")
-            )
-
-            OutlinedTextField(
-                value = description,
-                onValueChange = { description = it.take(400) },
-                label = { Text("الوصف") },
-                minLines = 2,
-                maxLines = 3,
-                shape = RoundedCornerShape(14.dp),
-                colors = fieldColors,
-                modifier = Modifier.fillMaxWidth()
-            )
+            OutlinedTextField(name, { name = it.take(80) }, label = { Text("اسم الأسطول") }, singleLine = true, shape = RoundedCornerShape(14.dp), colors = fieldColors, modifier = Modifier.fillMaxWidth().testTag("edit_fleet_name_input"))
+            OutlinedTextField(description, { description = it.take(400) }, label = { Text("الوصف") }, minLines = 2, maxLines = 3, shape = RoundedCornerShape(14.dp), colors = fieldColors, modifier = Modifier.fillMaxWidth())
 
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedTextField(
-                    value = prefix,
-                    onValueChange = { prefix = it.uppercase().take(20) },
-                    label = { Text("البادئة (ASCII)") },
-                    singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
-                    colors = fieldColors,
-                    modifier = Modifier.weight(1f)
-                )
-                OutlinedTextField(
-                    value = targetCountText,
-                    onValueChange = { targetCountText = it.filter { ch -> ch.isDigit() }.take(8) },
-                    label = { Text("عدد البوتات") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    shape = RoundedCornerShape(14.dp),
-                    colors = fieldColors,
-                    modifier = Modifier.weight(1f)
-                )
+                OutlinedTextField(prefix, { prefix = it.uppercase().take(20) }, label = { Text("البادئة") }, singleLine = true, shape = RoundedCornerShape(14.dp), colors = fieldColors, modifier = Modifier.weight(1f))
+                OutlinedTextField(targetCountText, { targetCountText = it.filter { c -> c.isDigit() }.take(8) }, label = { Text("عدد البوتات") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), shape = RoundedCornerShape(14.dp), colors = fieldColors, modifier = Modifier.weight(1f))
             }
 
-            // Quick Scale Chips
-            Row(
-                modifier = Modifier.horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
+            Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 listOf(100_000L, 500_000L, 1_000_000L, 5_000_000L, 10_000_000L).forEach { preset ->
-                    FilterChip(
-                        selected = targetCountText.toLongOrNull() == preset,
-                        onClick = { targetCountText = preset.toString() },
-                        label = {
-                            Text(
-                                text = BotGeneratorEngine.formatCompactCount(preset),
-                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily)
-                            )
-                        }
-                    )
+                    FilterChip(selected = targetCountText.toLongOrNull() == preset, onClick = { targetCountText = preset.toString() }, label = { Text(BotGeneratorEngine.formatCompactCount(preset), style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFontFamily)) })
                 }
             }
 
-            // Category
             Text("التصنيف", style = MaterialTheme.typography.labelLarge, color = TextPrimary)
-            Row(
-                modifier = Modifier.horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                BotCategory.entries.forEach { cat ->
-                    FilterChip(
-                        selected = category == cat,
-                        onClick = { category = cat },
-                        label = { Text(cat.arabicLabel) }
-                    )
-                }
+            Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                BotCategory.entries.forEach { cat -> FilterChip(category == cat, { category = cat }, { Text(cat.arabicLabel) }) }
             }
-
-            // Region
             Text("المنطقة السحابية", style = MaterialTheme.typography.labelLarge, color = TextPrimary)
-            Row(
-                modifier = Modifier.horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                BotRegion.entries.forEach { r ->
-                    FilterChip(
-                        selected = region == r,
-                        onClick = { region = r },
-                        label = { Text(r.arabicLabel) }
-                    )
-                }
+            Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                BotRegion.entries.forEach { r -> FilterChip(region == r, { region = r }, { Text(r.arabicLabel) }) }
             }
-
-            // Tone
             Text("أسلوب الرد", style = MaterialTheme.typography.labelLarge, color = TextPrimary)
-            Row(
-                modifier = Modifier.horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                ResponseTone.entries.forEach { t ->
-                    FilterChip(
-                        selected = tone == t,
-                        onClick = { tone = t },
-                        label = { Text(t.arabicLabel) }
-                    )
-                }
+            Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ResponseTone.entries.forEach { t -> FilterChip(tone == t, { tone = t }, { Text(t.arabicLabel) }) }
             }
 
-            // Performance Sliders
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .border(1.dp, BorderSubtle, RoundedCornerShape(14.dp))
-                    .padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                SliderSettingRow(
-                    title = "معدل الطلبات في الدقيقة",
-                    valueText = BotGeneratorEngine.formatFullNumber(rateLimit.toLong()),
-                    value = rateLimit,
-                    range = 50f..50_000f,
-                    onValueChange = { rateLimit = it }
-                )
-                SliderSettingRow(
-                    title = "المعالجة المتزامنة (Threads)",
-                    valueText = concurrency.toInt().toString(),
-                    value = concurrency,
-                    range = 10f..3_000f,
-                    onValueChange = { concurrency = it }
-                )
-                SliderSettingRow(
-                    title = "مهلة الاستجابة (ثانية)",
-                    valueText = "${timeout.toInt()}s",
-                    value = timeout,
-                    range = 2f..90f,
-                    onValueChange = { timeout = it }
-                )
+            Column(modifier = Modifier.fillMaxWidth().border(1.dp, BorderSubtle, RoundedCornerShape(14.dp)).padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                SliderRow("معدل الطلبات/د", BotGeneratorEngine.formatFullNumber(rateLimit.toLong()), rateLimit, 50f..50_000f) { rateLimit = it }
+                SliderRow("التزامن (Threads)", concurrency.toInt().toString(), concurrency, 10f..3_000f) { concurrency = it }
+                SliderRow("المهلة (ثانية)", "${timeout.toInt()}s", timeout, 2f..90f) { timeout = it }
             }
 
-            OutlinedTextField(
-                value = systemPrompt,
-                onValueChange = { systemPrompt = it.take(1500) },
-                label = { Text("موجه النظام (System Prompt)") },
-                minLines = 3,
-                maxLines = 5,
-                shape = RoundedCornerShape(14.dp),
-                colors = fieldColors,
-                modifier = Modifier.fillMaxWidth()
-            )
+            OutlinedTextField(systemPrompt, { systemPrompt = it.take(1500) }, label = { Text("موجه النظام (System Prompt)") }, minLines = 3, maxLines = 5, shape = RoundedCornerShape(14.dp), colors = fieldColors, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(tagsText, { tagsText = it }, label = { Text("الوسوم (مفصولة بفاصلة)") }, singleLine = true, shape = RoundedCornerShape(14.dp), colors = fieldColors, modifier = Modifier.fillMaxWidth())
 
-            OutlinedTextField(
-                value = tagsText,
-                onValueChange = { tagsText = it },
-                label = { Text("الوسوم (مفصولة بفاصلة)") },
-                singleLine = true,
-                shape = RoundedCornerShape(14.dp),
-                colors = fieldColors,
-                modifier = Modifier.fillMaxWidth()
-            )
-
-            if (validationError != null) {
-                Text(
-                    text = validationError.orEmpty(),
-                    color = MaterialTheme.colorScheme.error,
-                    style = MaterialTheme.typography.bodySmall
-                )
-            }
+            if (validationError != null) Text(validationError.orEmpty(), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
 
             Button(
                 onClick = {
                     val count = targetCountText.toLongOrNull() ?: 0L
-                    if (name.trim().length < 2) {
-                        validationError = "يرجى إدخال اسم لا يقل عن حرفين."
-                        return@Button
-                    }
-                    if (count < 1L || count > 50_000_000L) {
-                        validationError = "عدد البوتات يجب أن يكون بين 1 و 50,000,000."
-                        return@Button
-                    }
+                    if (name.trim().length < 2) { validationError = "أدخل اسماً من حرفين على الأقل."; return@Button }
+                    if (count < 1L || count > 50_000_000L) { validationError = "العدد يجب أن يكون بين 1 و 50,000,000."; return@Button }
                     validationError = null
-                    val tags = tagsText.split(",", "،")
-                        .map { it.trim() }
-                        .filter { it.isNotEmpty() }
-                        .take(10)
                     onSave(
                         FleetDraft(
-                            name = name.trim(),
-                            description = description.trim(),
-                            category = category,
-                            prefix = prefix.trim().ifBlank { fleet.prefix },
-                            targetCount = count,
-                            status = status,
-                            region = region,
-                            responseTone = tone,
-                            systemPrompt = systemPrompt.trim(),
-                            rateLimitPerMin = rateLimit.toLong(),
-                            concurrency = concurrency.toLong(),
+                            name = name.trim(), description = description.trim(), category = category,
+                            prefix = prefix.trim().ifBlank { fleet.prefix }, targetCount = count, status = status,
+                            region = region, responseTone = tone, systemPrompt = systemPrompt.trim(),
+                            rateLimitPerMin = rateLimit.toLong(), concurrency = concurrency.toLong(),
                             timeoutSeconds = timeout.toLong(),
-                            personaTags = tags
+                            personaTags = tagsText.split(",", "،").map { it.trim() }.filter { it.isNotEmpty() }.take(10)
                         )
                     )
                 },
                 enabled = !isSaving,
                 shape = RoundedCornerShape(14.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = CyanPrimary,
-                    contentColor = Color(0xFF04222D)
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(52.dp)
-                    .testTag("save_fleet_settings_button")
+                colors = ButtonDefaults.buttonColors(containerColor = CyanPrimary, contentColor = Color(0xFF04222D)),
+                modifier = Modifier.fillMaxWidth().height(52.dp).testTag("save_fleet_settings_button")
             ) {
-                if (isSaving) {
-                    CircularProgressIndicator(modifier = Modifier.size(20.dp), color = Color(0xFF04222D), strokeWidth = 2.dp)
-                } else {
+                if (isSaving) CircularProgressIndicator(Modifier.size(20.dp), Color(0xFF04222D), strokeWidth = 2.dp)
+                else {
                     Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(20.dp))
-                    Spacer(modifier = Modifier.width(8.dp))
+                    Spacer(Modifier.width(8.dp))
                     Text("حفظ الإعدادات", fontWeight = FontWeight.Bold)
                 }
             }
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(Modifier.height(8.dp))
         }
     }
 }
 
 @Composable
-private fun SliderSettingRow(
-    title: String,
-    valueText: String,
-    value: Float,
-    range: ClosedFloatingPointRange<Float>,
-    onValueChange: (Float) -> Unit
-) {
+private fun SliderRow(title: String, valueText: String, value: Float, range: ClosedFloatingPointRange<Float>, onChange: (Float) -> Unit) {
     Column {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text(title, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
-            Text(
-                valueText,
-                style = MaterialTheme.typography.labelMedium.copy(fontFamily = MonoFontFamily),
-                color = CyanPrimary
-            )
+            Text(valueText, style = MaterialTheme.typography.labelMedium.copy(fontFamily = MonoFontFamily), color = CyanPrimary)
         }
-        Slider(
-            value = value,
-            onValueChange = onValueChange,
-            valueRange = range,
-            colors = SliderDefaults.colors(
-                thumbColor = CyanPrimary,
-                activeTrackColor = CyanPrimary,
-                inactiveTrackColor = BorderSubtle
-            )
-        )
+        Slider(value, onChange, valueRange = range, colors = SliderDefaults.colors(thumbColor = CyanPrimary, activeTrackColor = CyanPrimary, inactiveTrackColor = BorderSubtle))
     }
 }

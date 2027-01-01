@@ -105,24 +105,14 @@ fun attemptAutoSignIn(
         onAuthSuccess()
         return
     }
-    val activity = context.findActivity() ?: run {
-        onUnauthenticated()
-        return
-    }
-    val clientId = try {
-        context.getString(R.string.default_web_client_id)
-    } catch (_: Exception) {
-        onUnauthenticated()
-        return
-    }
+    val activity = context.findActivity() ?: run { onUnauthenticated(); return }
+    val clientId = try { context.getString(R.string.default_web_client_id) } catch (_: Exception) { onUnauthenticated(); return }
     val googleIdOption = GetGoogleIdOption.Builder()
         .setFilterByAuthorizedAccounts(true)
         .setServerClientId(clientId)
         .setAutoSelectEnabled(true)
         .build()
-    val request = GetCredentialRequest.Builder()
-        .addCredentialOption(googleIdOption)
-        .build()
+    val request = GetCredentialRequest.Builder().addCredentialOption(googleIdOption).build()
     scope.launch {
         try {
             val cred = credentialManager.getCredential(activity, request).credential
@@ -130,9 +120,7 @@ fun attemptAutoSignIn(
                 val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
                 Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
                 onAuthSuccess()
-            } else {
-                onUnauthenticated()
-            }
+            } else onUnauthenticated()
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
@@ -150,19 +138,13 @@ fun onGoogleSignInClicked(
     onAuthCancelled: () -> Unit = {}
 ) {
     val activity = context.findActivity() ?: run {
-        onAuthError("تعذر تشغيل تسجيل الدخول بدون نشاط نشط.")
-        return
+        onAuthError("تعذر تشغيل تسجيل الدخول بدون نشاط نشط."); return
     }
-    val clientId = try {
-        context.getString(R.string.default_web_client_id)
-    } catch (_: Exception) {
-        onAuthError("إعداد تسجيل الدخول بحساب Google غير مكتمل.")
-        return
+    val clientId = try { context.getString(R.string.default_web_client_id) } catch (_: Exception) {
+        onAuthError("إعداد تسجيل الدخول بحساب Google غير مكتمل."); return
     }
     val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()
-    val request = GetCredentialRequest.Builder()
-        .addCredentialOption(signInOption)
-        .build()
+    val request = GetCredentialRequest.Builder().addCredentialOption(signInOption).build()
     scope.launch {
         try {
             val cred = credentialManager.getCredential(activity, request).credential
@@ -170,9 +152,7 @@ fun onGoogleSignInClicked(
                 val token = GoogleIdTokenCredential.createFrom(cred.data).idToken
                 Firebase.auth.signInWithCredential(GoogleAuthProvider.getCredential(token, null)).await()
                 onAuthSuccess()
-            } else {
-                onAuthError("نوع بيانات الاعتماد غير متوقع.")
-            }
+            } else onAuthError("نوع بيانات الاعتماد غير متوقع.")
         } catch (e: GetCredentialCancellationException) {
             Log.w(AUTH_TAG, "Google Sign-In flow cancelled or dismissed: ${e.message}", e)
             onAuthCancelled()
@@ -192,22 +172,15 @@ fun signOutUser(
 ) {
     scope.launch {
         withContext(NonCancellable) {
-            try {
-                credentialManager.clearCredentialState(ClearCredentialStateRequest())
-            } catch (e: Exception) {
-                Log.w(AUTH_TAG, "Failed to clear credential state: ${e.message}")
-            } finally {
-                Firebase.auth.signOut()
-                onSignOutComplete()
-            }
+            try { credentialManager.clearCredentialState(ClearCredentialStateRequest()) }
+            catch (e: Exception) { Log.w(AUTH_TAG, "Failed to clear credential state: ${e.message}") }
+            finally { Firebase.auth.signOut(); onSignOutComplete() }
         }
     }
 }
 
 @Composable
-fun AuthScreen(
-    onAuthSuccess: () -> Unit
-) {
+fun AuthScreen(onAuthSuccess: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
@@ -215,29 +188,17 @@ fun AuthScreen(
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(Unit) {
-        attemptAutoSignIn(
-            context = context,
-            credentialManager = credentialManager,
-            onAuthSuccess = onAuthSuccess,
-            onUnauthenticated = {},
-            scope = scope
-        )
+        attemptAutoSignIn(context, credentialManager, onAuthSuccess, {}, scope)
     }
 
     val previewPainter = if (LocalInspectionMode.current) {
-        painterResource(R.drawable.img_auth_hero_1798718456919)
-    } else {
-        null
-    }
+        painterResource(R.drawable.img_auth_hero_1798772610732)
+    } else null
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(Color(0xFF070D19), ObsidianBg, Color(0xFF0D1729))
-                )
-            )
+            .background(Brush.verticalGradient(listOf(Color(0xFF070D19), ObsidianBg, Color(0xFF0D1729))))
     ) {
         Column(
             modifier = Modifier
@@ -249,9 +210,8 @@ fun AuthScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(20.dp)
         ) {
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(10.dp))
 
-            // Brand badge
             Surface(
                 color = CyanPrimary.copy(alpha = 0.12f),
                 shape = RoundedCornerShape(999.dp),
@@ -262,24 +222,14 @@ fun AuthScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(8.dp)
-                            .clip(CircleShape)
-                            .background(EmeraldActive)
-                    )
-                    Text(
-                        text = "منصة الأتمتة السحابية للمشتركين",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = CyanPrimary
-                    )
+                    Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(EmeraldActive))
+                    Text("منصة الأتمتة السحابية • مدعومة بـ Gemini", style = MaterialTheme.typography.labelMedium, color = CyanPrimary)
                 }
             }
 
-            // Hero Artwork
             Box(
                 modifier = Modifier
-                    .fillMaxWidth(0.78f)
+                    .fillMaxWidth(0.76f)
                     .aspectRatio(1f)
                     .clip(RoundedCornerShape(28.dp))
                     .border(1.dp, BorderSubtle, RoundedCornerShape(28.dp))
@@ -287,7 +237,7 @@ fun AuthScreen(
                 contentAlignment = Alignment.Center
             ) {
                 AsyncImage(
-                    model = R.drawable.img_auth_hero_1798718456919,
+                    model = R.drawable.img_auth_hero_1798772610732,
                     contentDescription = "مركز قيادة مصنع البوتات",
                     placeholder = previewPainter,
                     error = previewPainter,
@@ -296,69 +246,31 @@ fun AuthScreen(
                 )
             }
 
-            // Title & Subtitle
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                Text("Boti", style = MaterialTheme.typography.displaySmall, color = TextPrimary, textAlign = TextAlign.Center)
                 Text(
-                    text = "مصنع البوتات",
-                    style = MaterialTheme.typography.displaySmall,
-                    color = TextPrimary,
-                    textAlign = TextAlign.Center
-                )
-                Text(
-                    text = "ولّد وأدر ملايين البوتات وقوالب الأتمتة الذكية من لوحة تحكم واحدة مع إحصائيات أداء لحظية وتعديل فوري للإعدادات.",
+                    "منصة تشغيل وإدارة بوتات ذكاء اصطناعي مستقلة بهوية وذاكرة معزولة، ودورة حياة موثقة، وأمان صفري الثقة.",
                     style = MaterialTheme.typography.bodyLarge,
                     color = TextSecondary,
                     textAlign = TextAlign.Center
                 )
             }
 
-            // Feature highlights grid
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                FeatureRow(
-                    icon = Icons.Rounded.Bolt,
-                    tint = CyanPrimary,
-                    title = "توليد بارامتري بالملايين",
-                    subtitle = "إنشاء أساطيل تصل إلى 50 مليون بوت ببصمة توليد ثابتة واستكشاف فوري"
-                )
-                FeatureRow(
-                    icon = Icons.Rounded.Speed,
-                    tint = EmeraldActive,
-                    title = "لوحة إحصائيات وتحكم لحظية",
-                    subtitle = "مراقبة النشط/المتوقف ومعدلات النجاح والاستجابة وتعديل الإعدادات بنقرة"
-                )
-                FeatureRow(
-                    icon = Icons.Rounded.AutoAwesome,
-                    tint = IndigoSecondary,
-                    title = "مهندس مخططات بالذكاء الاصطناعي",
-                    subtitle = "صمّم أوامر النظام وتوزيع الحمولات تلقائياً من وصفك العربي"
-                )
+            Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                AuthFeatureRow(Icons.Rounded.AutoAwesome, IndigoSecondary, "بوتات مستقلة بذاكرة معزولة", "معالج 10 خطوات + توليد تلقائي بـ Gemini وقوالب أوامر مخصّصة")
+                AuthFeatureRow(Icons.Rounded.Bolt, CyanPrimary, "دورة حياة صريحة من 13 حالة", "تحقق صارم من الانتقالات وسجل تدقيق غير قابل للتعديل")
+                AuthFeatureRow(Icons.Rounded.Speed, EmeraldActive, "أمان صفري الثقة وقياسات حقيقية", "Firebase App Check وعزل كامل للمستخدمين وتشفير Keystore")
             }
 
             if (errorMessage != null) {
-                Surface(
-                    color = MaterialTheme.colorScheme.errorContainer,
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        text = errorMessage.orEmpty(),
-                        color = MaterialTheme.colorScheme.onErrorContainer,
-                        style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.padding(14.dp),
-                        textAlign = TextAlign.Center
-                    )
+                Surface(color = MaterialTheme.colorScheme.errorContainer, shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()) {
+                    Text(errorMessage.orEmpty(), color = MaterialTheme.colorScheme.onErrorContainer, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(14.dp), textAlign = TextAlign.Center)
                 }
             }
 
-            Spacer(modifier = Modifier.height(4.dp))
-
-            // Primary Google Sign-In Button
             Button(
                 onClick = {
                     errorMessage = null
@@ -366,113 +278,47 @@ fun AuthScreen(
                     onGoogleSignInClicked(
                         context = context,
                         credentialManager = credentialManager,
-                        onAuthSuccess = {
-                            isLoading = false
-                            onAuthSuccess()
-                        },
-                        onAuthError = { msg ->
-                            isLoading = false
-                            errorMessage = msg
-                        },
+                        onAuthSuccess = { isLoading = false; onAuthSuccess() },
+                        onAuthError = { msg -> isLoading = false; errorMessage = msg },
                         scope = scope,
-                        onAuthCancelled = {
-                            isLoading = false
-                        }
+                        onAuthCancelled = { isLoading = false }
                     )
                 },
                 enabled = !isLoading,
                 shape = RoundedCornerShape(16.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = CyanPrimary,
-                    contentColor = Color(0xFF04222D)
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(56.dp)
-                    .testTag("google_sign_in_button")
+                colors = ButtonDefaults.buttonColors(containerColor = CyanPrimary, contentColor = Color(0xFF04222D)),
+                modifier = Modifier.fillMaxWidth().height(56.dp).testTag("google_sign_in_button")
             ) {
                 if (isLoading) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(22.dp),
-                        color = Color(0xFF04222D),
-                        strokeWidth = 2.5.dp
-                    )
+                    CircularProgressIndicator(modifier = Modifier.size(22.dp), color = Color(0xFF04222D), strokeWidth = 2.5.dp)
                     Spacer(modifier = Modifier.width(12.dp))
-                    Text(
-                        text = "جارٍ تسجيل الدخول...",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold
-                    )
+                    Text("جارٍ تسجيل الدخول...", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
                 } else {
-                    Icon(
-                        imageVector = Icons.Rounded.Shield,
-                        contentDescription = null,
-                        modifier = Modifier.size(20.dp)
-                    )
+                    Icon(Icons.Rounded.Shield, contentDescription = null, modifier = Modifier.size(20.dp))
                     Spacer(modifier = Modifier.width(10.dp))
-                    Text(
-                        text = "المتابعة باستخدام حساب Google",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold
-                    )
+                    Text("المتابعة باستخدام حساب Google", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
                 }
             }
-
-            Text(
-                text = "بيانات أساطيلك محمية ومعزولة تماماً لحسابك في السحابة",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center
-            )
+            Text("بيانات أساطيلك وقوالبك معزولة ومحمية لحسابك فقط", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
             Spacer(modifier = Modifier.height(16.dp))
         }
     }
 }
 
 @Composable
-private fun FeatureRow(
-    icon: ImageVector,
-    tint: Color,
-    title: String,
-    subtitle: String
-) {
+private fun AuthFeatureRow(icon: ImageVector, tint: Color, title: String, subtitle: String) {
     Surface(
         color = SurfaceElevated.copy(alpha = 0.72f),
         shape = RoundedCornerShape(16.dp),
-        modifier = Modifier
-            .fillMaxWidth()
-            .border(1.dp, BorderSubtle, RoundedCornerShape(16.dp))
+        modifier = Modifier.fillMaxWidth().border(1.dp, BorderSubtle, RoundedCornerShape(16.dp))
     ) {
-        Row(
-            modifier = Modifier.padding(14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(40.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(tint.copy(alpha = 0.14f)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = tint,
-                    modifier = Modifier.size(22.dp)
-                )
+        Row(modifier = Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Box(modifier = Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(tint.copy(alpha = 0.14f)), contentAlignment = Alignment.Center) {
+                Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(22.dp))
             }
             Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleSmall,
-                    color = TextPrimary
-                )
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = TextSecondary
-                )
+                Text(title, style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
             }
         }
     }

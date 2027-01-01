@@ -13,18 +13,21 @@ import kotlin.math.abs
 
 enum class SubscriptionPlan(
     val arabicLabel: String,
+    val englishLabel: String,
     val quota: Long,
     val maxConcurrency: Int,
     val monthlyLabel: String,
     val badgeLabel: String
 ) {
-    STARTER("الباقة الأساسية", 250_000L, 100, "مجانية للتجربة", "Starter"),
-    PRO("الباقة الاحترافية", 5_000_000L, 1_000, "حتى 5 ملايين بوت", "Pro"),
-    ENTERPRISE("باقة المؤسسات", 50_000_000L, 5_000, "حتى 50 مليون بوت", "Enterprise");
+    FREE("المجانية", "Free", 50_000L, 10, "50K بوت • 5 وكلاء", "Free"),
+    STARTER("الأساسية", "Starter", 250_000L, 100, "250K بوت • 25 وكيلاً", "Starter"),
+    PRO("الاحترافية", "Pro", 5_000_000L, 1_000, "5M بوت • 100 وكيل", "Pro"),
+    BUSINESS("الأعمال", "Business", 15_000_000L, 2_500, "15M بوت • 500 وكيل", "Business"),
+    ENTERPRISE("المؤسسات", "Enterprise", 50_000_000L, 5_000, "50M بوت • مخصص", "Enterprise");
 
     companion object {
         fun fromRaw(raw: String?): SubscriptionPlan =
-            entries.firstOrNull { it.name == raw } ?: PRO
+            entries.firstOrNull { it.name == raw } ?: FREE
     }
 }
 
@@ -99,15 +102,19 @@ data class SubscriberProfile(
     val userId: String = "",
     val displayName: String = "",
     val email: String = "",
-    val plan: String = SubscriptionPlan.PRO.name,
-    val monthlyBotQuota: Long = SubscriptionPlan.PRO.quota,
+    val plan: String = SubscriptionPlan.FREE.name,
+    val monthlyBotQuota: Long = SubscriptionPlan.FREE.quota,
     val totalBotsGenerated: Long = 0L,
     val defaultRegion: String = BotRegion.ME_CENTRAL.name,
+    val preferredTheme: String = AppThemeMode.DARK.name,
+    val preferredLanguage: String = AppLanguage.AR.name,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
     val parsedPlan: SubscriptionPlan get() = SubscriptionPlan.fromRaw(plan)
     val parsedRegion: BotRegion get() = BotRegion.fromRaw(defaultRegion)
+    val parsedTheme: AppThemeMode get() = AppThemeMode.fromRaw(preferredTheme)
+    val parsedLanguage: AppLanguage get() = AppLanguage.fromRaw(preferredLanguage)
 }
 
 @Keep
@@ -120,7 +127,7 @@ data class BotFleet(
     val category: String = BotCategory.SUPPORT.name,
     val prefix: String = "BOT",
     val targetCount: Long = 100_000L,
-    val status: String = BotStatus.ACTIVE.name,
+    val status: String = BotStatus.PAUSED.name,
     val region: String = BotRegion.ME_CENTRAL.name,
     val responseTone: String = ResponseTone.PROFESSIONAL.name,
     val systemPrompt: String = "",
@@ -128,8 +135,8 @@ data class BotFleet(
     val concurrency: Long = 100L,
     val timeoutSeconds: Long = 15L,
     val seed: Long = 42_000L,
-    val successRate: Double = 99.2,
-    val avgLatencyMs: Long = 148L,
+    val successRate: Double = 0.0,
+    val avgLatencyMs: Long = 0L,
     val tasksCompleted: Long = 0L,
     val errorCount: Long = 0L,
     val personaTags: List<String> = emptyList(),
@@ -140,6 +147,23 @@ data class BotFleet(
     val parsedCategory: BotCategory get() = BotCategory.fromRaw(category)
     val parsedRegion: BotRegion get() = BotRegion.fromRaw(region)
     val parsedTone: ResponseTone get() = ResponseTone.fromRaw(responseTone)
+}
+
+@Keep
+@IgnoreExtraProperties
+data class PromptTemplate(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val title: String = "",
+    val category: String = BotCategory.SUPPORT.name,
+    val templateBody: String = "",
+    val variables: List<String> = emptyList(),
+    val defaultBatchSize: Long = 3L,
+    val usageCount: Long = 0L,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    val parsedCategory: BotCategory get() = BotCategory.fromRaw(category)
 }
 
 @Keep
@@ -156,10 +180,75 @@ data class FleetLog(
     val parsedAction: LogAction get() = LogAction.fromRaw(action)
 }
 
-/**
- * Deterministic representation of a single generated bot inside a fleet of up to 50,000,000 bots.
- * Generated on demand in O(1) time without exhausting device RAM or storage.
- */
+data class PromptTemplateDraft(
+    val title: String,
+    val category: BotCategory,
+    val templateBody: String,
+    val defaultBatchSize: Int = 3
+) {
+    val extractedVariables: List<String>
+        get() = PromptTemplateEngine.extractVariables(templateBody)
+}
+
+object PromptTemplateEngine {
+    private val VARIABLE_REGEX = Regex("\\{\\{\\s*([a-zA-Z0-9_\\u0600-\\u06FF]+)\\s*\\}\\}")
+
+    fun extractVariables(templateBody: String): List<String> =
+        VARIABLE_REGEX.findAll(templateBody)
+            .map { it.groupValues[1].trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+            .take(12)
+            .toList()
+
+    fun interpolate(templateBody: String, values: Map<String, String>): String {
+        return VARIABLE_REGEX.replace(templateBody) { match ->
+            val key = match.groupValues[1].trim()
+            val replacement = values[key]?.trim()
+            if (replacement.isNullOrEmpty()) match.value else replacement
+        }
+    }
+
+    fun defaultVariableLabel(key: String): String = when (key.lowercase(Locale.US)) {
+        "role" -> "الدور الوظيفي (role)"
+        "industry" -> "المجال / القطاع (industry)"
+        "tone" -> "الأسلوب والنبرة (tone)"
+        "language" -> "اللغة (language)"
+        "constraints" -> "الضوابط والقيود (constraints)"
+        "goal" -> "الهدف الرئيسي (goal)"
+        "audience" -> "الجمهور المستهدف (audience)"
+        "sla" -> "زمن الاستجابة SLA (sla)"
+        else -> key
+    }
+
+    val starterTemplates: List<PromptTemplateDraft> = listOf(
+        PromptTemplateDraft(
+            title = "منظومة دعم عملاء متكاملة",
+            category = BotCategory.SUPPORT,
+            templateBody = "صمّم بوتات خدمة عملاء لقطاع {{industry}} بدور {{role}} تخاطب {{audience}} بنبرة {{tone}} باللغة {{language}}. التزم بالضوابط: {{constraints}}.",
+            defaultBatchSize = 3
+        ),
+        PromptTemplateDraft(
+            title = "فريق اختبار حمل وجودة API",
+            category = BotCategory.QA_LOAD,
+            templateBody = "أنشئ أساطيل اختبار أداء وجودة مصرح بها لمنظومة {{industry}} تركز على {{goal}} مع زمن استجابة مستهدف {{sla}} ونبرة تقارير {{tone}}.",
+            defaultBatchSize = 3
+        ),
+        PromptTemplateDraft(
+            title = "مساعدو أتمتة وتحليل الأعمال",
+            category = BotCategory.WORKFLOW,
+            templateBody = "ولّد بوتات أتمتة وتحليل ذكية لفريق {{industry}} تؤدي دور {{role}} لتحقيق {{goal}} باللغة {{language}} مع الالتزام بـ {{constraints}}.",
+            defaultBatchSize = 2
+        ),
+        PromptTemplateDraft(
+            title = "حراس مراقبة التوافر السحابي",
+            category = BotCategory.MONITORING,
+            templateBody = "صمّم بوتات مراقبة وتنبيه استباقية لبيئة {{industry}} تتابع {{goal}} ضمن اتفاقية {{sla}} وترسل ملخصات بنبرة {{tone}}.",
+            defaultBatchSize = 2
+        )
+    )
+}
+
 data class GeneratedBotInstance(
     val index: Long,
     val botId: String,
@@ -167,8 +256,6 @@ data class GeneratedBotInstance(
     val roleVariant: String,
     val regionCode: String,
     val toneLabel: String,
-    val latencyMs: Int,
-    val successRate: Double,
     val status: BotStatus,
     val configHash: String
 ) {
@@ -186,9 +273,8 @@ data class GeneratedBotInstance(
             put("tone", fleet.responseTone)
             put("rate_limit_per_min", fleet.rateLimitPerMin)
             put("timeout_seconds", fleet.timeoutSeconds)
-            put("latency_ms", latencyMs)
-            put("success_rate", successRate)
             put("config_hash", configHash)
+            put("blueprint_only", true)
             put("tags", JSONArray(fleet.personaTags))
             put("system_prompt", fleet.systemPrompt)
         }.toString(2)
@@ -208,7 +294,24 @@ data class AiFleetBlueprint(
     val concurrency: Long,
     val timeoutSeconds: Long,
     val personaTags: List<String>
-)
+) {
+    fun toFleetDraft(status: BotStatus = BotStatus.PAUSED): FleetDraft = FleetDraft(
+        name = name,
+        description = description,
+        category = category,
+        prefix = prefix,
+        targetCount = recommendedCount,
+        status = status,
+        region = region,
+        responseTone = responseTone,
+        systemPrompt = systemPrompt,
+        rateLimitPerMin = rateLimitPerMin,
+        concurrency = concurrency,
+        timeoutSeconds = timeoutSeconds,
+        personaTags = personaTags,
+        fromAi = true
+    )
+}
 
 object BotGeneratorEngine {
     private val roleVariantsByCategory = mapOf(
@@ -235,10 +338,6 @@ object BotGeneratorEngine {
         val shard = ((h % 96L) + 1L).toString().padStart(2, '0')
         val variants = roleVariantsByCategory[fleet.parsedCategory].orEmpty().ifEmpty { listOf("عقدة معالجة قياسية") }
         val role = variants[(h % variants.size).toInt()]
-        val latencyJitter = ((h / 17L) % 65L).toInt() - 25
-        val latency = (fleet.avgLatencyMs.toInt() + latencyJitter).coerceIn(18, 4500)
-        val rateJitter = (((h / 31L) % 15L) - 7L) / 10.0
-        val rate = ((fleet.successRate + rateJitter).coerceIn(85.0, 99.99) * 100).toInt() / 100.0
         val hexHash = java.lang.Long.toHexString(h).take(10).uppercase(Locale.US)
 
         return GeneratedBotInstance(
@@ -248,8 +347,6 @@ object BotGeneratorEngine {
             roleVariant = role,
             regionCode = fleet.parsedRegion.code,
             toneLabel = fleet.parsedTone.arabicLabel,
-            latencyMs = latency,
-            successRate = rate,
             status = fleet.parsedStatus,
             configHash = hexHash
         )
@@ -268,6 +365,7 @@ object BotGeneratorEngine {
             put("seed", fleet.seed)
             put("region", fleet.region)
             put("status", fleet.status)
+            put("blueprint_only", true)
             put("sample_exported", count)
             put("bots", array)
         }.toString(2)
@@ -290,17 +388,13 @@ object BotGeneratorEngine {
     fun formatFullNumber(count: Long): String =
         NumberFormat.getNumberInstance(Locale.US).format(count)
 
-    fun buildPerformanceSeries(fleets: List<BotFleet>, points: Int = 12): List<Float> {
-        val activeWeight = fleets
-            .filter { it.parsedStatus == BotStatus.ACTIVE }
-            .sumOf { (it.rateLimitPerMin.coerceAtLeast(10L)).toDouble() }
-            .coerceAtLeast(120.0)
-        val totalSeed = fleets.fold(1337L) { acc, f -> acc xor f.seed }
-        return List(points) { i ->
-            val phase = i.toDouble() / points.toDouble() * Math.PI * 2.0
-            val wave = 0.65 + 0.22 * kotlin.math.sin(phase) + 0.13 * kotlin.math.cos(phase * 2.0)
-            val noise = ((mixHash(totalSeed, i.toLong() + 1L) % 18L) - 9L) / 100.0
-            ((activeWeight * (wave + noise)).coerceAtLeast(25.0)).toFloat()
-        }
-    }
+    /**
+     * Builds telemetry series strictly from REAL measured agent task latencies.
+     * Never synthesizes fake sine waves or random noise.
+     */
+    fun buildMeasuredLatencySeries(tasks: List<AgentTask>): List<Float> =
+        tasks.filter { it.measuredLatencyMs > 0L && it.measurementSource == "MEASURED_CLIENT_AI" }
+            .sortedBy { it.createdAt?.seconds ?: 0L }
+            .takeLast(16)
+            .map { it.measuredLatencyMs.toFloat() }
 }
