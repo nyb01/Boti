@@ -259,7 +259,7 @@ class BotiRepository(
                 if (!targetTaskId.isNullOrBlank()) put("targetTaskId", targetTaskId.take(128))
             }
             backendClient.postJson(
-                path = "/v1/agents/\${agent.id}/commands",
+                path = "/v1/agents/${agent.id}/commands",
                 idToken = idToken,
                 payload = payload,
                 idempotencyKey = idempotencyKey
