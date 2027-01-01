@@ -402,10 +402,12 @@ export class DurableTaskQueue {
             leaseExpiresAtMs: null,
             updatedAtMs: now
           });
+          await this.store.releaseTaskSlotAtomic?.({ taskId: task.id, userId: task.userId, agentId: task.agentId, now });
           this.telemetry?.inc('tasksRetried', 1);
           recovered++;
         } else {
           await this.#moveToDlqLocked(task, 'LEASE_EXPIRED_MAX_RETRIES', now);
+          await this.store.releaseTaskSlotAtomic?.({ taskId: task.id, userId: task.userId, agentId: task.agentId, now });
           deadLettered++;
         }
       }
