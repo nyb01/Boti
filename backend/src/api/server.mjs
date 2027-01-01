@@ -148,9 +148,16 @@ export function createBotiHttpServer({
           return sendJson(res, 200, { worker }, { origin, allowedOrigins: config.allowedOrigins });
         }
         if (method === 'POST' && path === '/v1/workers/agent') {
-          const userId = assertSafeId(body.userId, 'userId');
-          const agentId = assertSafeId(body.agentId, 'agentId');
-          const agent = await store.getAgent(userId, agentId);
+          const taskId = assertSafeId(body.taskId, 'taskId');
+          const leaseToken = assertString(body.leaseToken, 'leaseToken', { min: 6, max: 128 });
+          const task = await store.getTask(taskId);
+          if (!task || task.assignedWorkerId !== workerActor.workerId ||
+              task.leaseToken !== leaseToken ||
+              !['CLAIMED', 'RUNNING'].includes(task.status) ||
+              (task.leaseExpiresAtMs && task.leaseExpiresAtMs <= Date.now())) {
+            throw new AuthError('Worker does not hold a valid lease for this task', 403, 'WORKER_TASK_SCOPE_DENIED');
+          }
+          const agent = await store.getAgent(task.userId, task.agentId);
           if (!agent) return sendJson(res, 404, { error: 'Agent not found' });
           return sendJson(res, 200, { agent });
         }
