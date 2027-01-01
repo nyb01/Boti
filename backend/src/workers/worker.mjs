@@ -75,7 +75,7 @@ async function runTask(task, controller) {
   const timeout = setTimeout(() => controller.abort(new Error('Task execution timeout')), Math.max(1000, task.timeoutMs || 30000));
   try {
     await api(`/v1/workers/tasks/${encodeURIComponent(task.id)}/running`, { leaseToken });
-    const agentResponse = await api('/v1/workers/agent', { userId: task.userId, agentId: task.agentId });
+    const agentResponse = await api('/v1/workers/agent', { taskId: task.id, leaseToken });
     const result = await executeWithGemini(task, agentResponse.agent, controller.signal);
     await api(`/v1/workers/tasks/${encodeURIComponent(task.id)}/complete`, {
       leaseToken,
