@@ -25,12 +25,12 @@ export async function createFirestoreAdminResources({ projectId, databaseId }) {
         if (!taskSnap.exists) return null;
         const task = { id: taskSnap.id, ...taskSnap.data() };
         if (task.status !== 'QUEUED' || (task.nextAttemptAtMs || 0) > now || (task.expiresAtMs && task.expiresAtMs <= now)) return null;
-        const activeQuery = db.collection('taskQueue')
-          .where('userId', '==', task.userId)
-          .where('agentId', '==', task.agentId)
-          .where('status', 'in', ['CLAIMED', 'RUNNING']);
-        const activeSnap = await tx.get(activeQuery);
-        if (activeSnap.size >= Math.min(10, Math.max(1, maxConcurrentTasks))) return null;
+        const lockId = Buffer.from(`${task.userId}:${task.agentId}`).toString('base64url');
+        const lockRef = db.collection('agentTaskLocks').doc(lockId);
+        const lockSnap = await tx.get(lockRef);
+        const lock = lockSnap.exists ? lockSnap.data() : {};
+        const activeTaskIds = Array.isArray(lock.activeTaskIds) ? lock.activeTaskIds : [];
+        if (activeTaskIds.length >= Math.min(10, Math.max(1, maxConcurrentTasks))) return null;
         const claimed = {
           ...task,
           status: 'CLAIMED',
@@ -40,9 +40,29 @@ export async function createFirestoreAdminResources({ projectId, databaseId }) {
           updatedAtMs: now
         };
         tx.set(taskRef, claimed);
+        tx.set(lockRef, {
+          userId: task.userId,
+          agentId: task.agentId,
+          activeTaskIds: [...new Set([...activeTaskIds, taskId])],
+          updatedAtMs: now
+        }, { merge: true });
         const mirrorRef = db.collection('users').doc(task.userId).collection('agents').doc(task.agentId).collection('tasks').doc(taskId);
         tx.set(mirrorRef, claimed, { merge: true });
         return claimed;
+      });
+    },
+    async releaseTaskSlotAtomic({ taskId, userId, agentId, now = Date.now() }) {
+      const lockId = Buffer.from(`${userId}:${agentId}`).toString('base64url');
+      const lockRef = db.collection('agentTaskLocks').doc(lockId);
+      await db.runTransaction(async (tx) => {
+        const snap = await tx.get(lockRef);
+        if (!snap.exists) return;
+        const activeTaskIds = Array.isArray(snap.data().activeTaskIds) ? snap.data().activeTaskIds : [];
+        tx.set(lockRef, {
+          ...snap.data(),
+          activeTaskIds: activeTaskIds.filter((id) => id !== taskId),
+          updatedAtMs: now
+        });
       });
     },
     async saveAgent(agent) {
