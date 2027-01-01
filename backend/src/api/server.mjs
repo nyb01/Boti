@@ -147,6 +147,13 @@ export function createBotiHttpServer({
           });
           return sendJson(res, 200, { worker }, { origin, allowedOrigins: config.allowedOrigins });
         }
+        if (method === 'POST' && path === '/v1/workers/agent') {
+          const userId = assertSafeId(body.userId, 'userId');
+          const agentId = assertSafeId(body.agentId, 'agentId');
+          const agent = await store.getAgent(userId, agentId);
+          if (!agent) return sendJson(res, 404, { error: 'Agent not found' });
+          return sendJson(res, 200, { agent });
+        }
         if (method === 'POST' && path === '/v1/workers/claim') {
           const claimed = await queue.claimNextTask({
             workerId: workerActor.workerId,
