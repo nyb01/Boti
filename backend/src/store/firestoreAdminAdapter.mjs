@@ -14,8 +14,36 @@ export async function createFirestoreAdminResources({ projectId, databaseId }) {
 
   const store = {
     async runExclusive(_key, fn) {
-      // Production multi-instance atomic claims must run inside db.runTransaction.
+      // This method is intentionally not used for cross-instance correctness.
+      // Critical queue mutations must use the transaction-backed methods below.
       return fn();
+    },
+    async claimTaskAtomic({ taskId, workerId, leaseToken, leaseExpiresAtMs, now, maxConcurrentTasks = 2 }) {
+      const taskRef = db.collection('taskQueue').doc(taskId);
+      return db.runTransaction(async (tx) => {
+        const taskSnap = await tx.get(taskRef);
+        if (!taskSnap.exists) return null;
+        const task = { id: taskSnap.id, ...taskSnap.data() };
+        if (task.status !== 'QUEUED' || (task.nextAttemptAtMs || 0) > now || (task.expiresAtMs && task.expiresAtMs <= now)) return null;
+        const activeQuery = db.collection('taskQueue')
+          .where('userId', '==', task.userId)
+          .where('agentId', '==', task.agentId)
+          .where('status', 'in', ['CLAIMED', 'RUNNING']);
+        const activeSnap = await tx.get(activeQuery);
+        if (activeSnap.size >= Math.min(10, Math.max(1, maxConcurrentTasks))) return null;
+        const claimed = {
+          ...task,
+          status: 'CLAIMED',
+          assignedWorkerId: workerId,
+          leaseToken,
+          leaseExpiresAtMs,
+          updatedAtMs: now
+        };
+        tx.set(taskRef, claimed);
+        const mirrorRef = db.collection('users').doc(task.userId).collection('agents').doc(task.agentId).collection('tasks').doc(taskId);
+        tx.set(mirrorRef, claimed, { merge: true });
+        return claimed;
+      });
     },
     async saveAgent(agent) {
       await db.collection('users').doc(agent.userId).collection('agents').doc(agent.id).set(agent, { merge: true });
