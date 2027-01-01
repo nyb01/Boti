@@ -108,15 +108,15 @@ async function main() {
       while (!stopping && active.size < config.concurrency) {
         const { task } = await api('/v1/workers/claim');
         if (!task) break;
-        active.set(task.id, true);
-        void runTask(task);
+        const execution = runTask(task);
+        active.set(task.id, execution);
       }
     } catch (error) {
       console.error(JSON.stringify({ event: 'worker_loop_error', error: error.message }));
     }
     await new Promise((resolve) => setTimeout(resolve, config.pollMs));
   }
-  await Promise.allSettled([...active.keys()]);
+  await Promise.allSettled([...active.values()]);
 }
 
 function shutdown(signal) {
