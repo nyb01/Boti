@@ -147,7 +147,7 @@ export class DurableTaskQueue {
         // In-memory adapter serializes the same operation for deterministic tests.
         const claimed = typeof this.store.claimTaskAtomic === 'function'
           ? await this.store.claimTaskAtomic(claimInput)
-          : await this.store.runExclusive(`task:${candidate.id}`, async () => {
+          : await this.store.runExclusive(`agent:${candidate.userId}:${candidate.agentId}`, async () => {
               const latest = await this.store.getTask(candidate.id);
               if (!latest || latest.status !== TASK_STATES.QUEUED ||
                   (latest.nextAttemptAtMs || 0) > now ||
