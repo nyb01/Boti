@@ -134,15 +134,35 @@ export class DurableTaskQueue {
         if (runningCount >= maxConc) continue;
 
         assertValidTaskTransition(candidate.status, TASK_STATES.CLAIMED);
-        const claimed = {
-          ...candidate,
-          status: TASK_STATES.CLAIMED,
-          assignedWorkerId: workerId,
-          leaseToken: `lease_${crypto.randomBytes(12).toString('hex')}`,
+        const leaseToken = `lease_${crypto.randomBytes(12).toString('hex')}`;
+        const claimInput = {
+          taskId: candidate.id,
+          workerId,
+          leaseToken,
           leaseExpiresAtMs: now + leaseMs,
-          updatedAtMs: now
+          now,
+          maxConcurrentTasks: maxConc
         };
-        await this.store.saveTask(claimed);
+        // Firestore adapter performs the read/check/write in one transaction.
+        // In-memory adapter serializes the same operation for deterministic tests.
+        const claimed = typeof this.store.claimTaskAtomic === 'function'
+          ? await this.store.claimTaskAtomic(claimInput)
+          : await this.store.runExclusive(`task:${candidate.id}`, async () => {
+              const latest = await this.store.getTask(candidate.id);
+              if (!latest || latest.status !== TASK_STATES.QUEUED ||
+                  (latest.nextAttemptAtMs || 0) > now ||
+                  (latest.expiresAtMs && latest.expiresAtMs <= now)) return null;
+              const active = (await this.store.listAllTasks()).filter((t) =>
+                t.userId === latest.userId && t.agentId === latest.agentId &&
+                (t.status === TASK_STATES.CLAIMED || t.status === TASK_STATES.RUNNING));
+              if (active.length >= maxConc) return null;
+              const next = { ...latest, status: TASK_STATES.CLAIMED,
+                assignedWorkerId: workerId, leaseToken,
+                leaseExpiresAtMs: now + leaseMs, updatedAtMs: now };
+              await this.store.saveTask(next);
+              return next;
+            });
+        if (!claimed) continue;
         this.telemetry?.inc('tasksClaimed', 1);
         return claimed;
       }
