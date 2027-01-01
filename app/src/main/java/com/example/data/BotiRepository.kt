@@ -185,72 +185,53 @@ class BotiRepository(
      * Never self-promotes an agent to READY or RUNNING from the Android client.
      */
     suspend fun createAgent(userId: String, draft: AgentDraft): Result<String> {
-        var docPath = "users/$userId/agents"
         return try {
             val uid = requireUserId(userId)
             val validation = draft.validate()
             require(validation.isValid) { validation.issues.joinToString(" ") }
-
-            val docRef = db.collection("users").document(uid).collection("agents").document()
-            docPath = docRef.path
-            val cleanTags = draft.tags.map { it.trim().take(32) }.filter { it.isNotEmpty() }.take(10)
-
-            docRef.set(
-                mapOf(
-                    "userId" to uid,
-                    "name" to draft.name.trim().take(80),
-                    "description" to draft.description.trim().take(500),
-                    "category" to draft.category.name,
-                    "language" to draft.language.name,
-                    "tags" to cleanTags,
-                    "modelProvider" to AgentModelProvider.FIREBASE_GEMINI.name,
-                    "primaryModel" to draft.primaryModel.trim().take(64),
-                    "fallbackModel" to draft.fallbackModel.trim().take(64),
-                    "thinkingLevel" to draft.thinkingLevel.name,
-                    "temperature" to draft.temperature.coerceIn(0.0, 2.0),
-                    "maxOutputTokens" to draft.maxOutputTokens.coerceIn(128, 8192).toLong(),
-                    "contextWindowTokens" to draft.contextWindowTokens.coerceIn(1024, 1_048_576).toLong(),
-                    "systemPrompt" to draft.systemPrompt.trim().take(2500),
-                    "behavioralRules" to draft.behavioralRules.trim().take(1500),
-                    "responseTone" to draft.responseTone.name,
-                    "memoryShortTermEnabled" to draft.memoryShortTermEnabled,
-                    "memoryLongTermEnabled" to draft.memoryLongTermEnabled,
-                    "memoryRetentionDays" to draft.memoryRetentionDays.coerceIn(1, 365).toLong(),
-                    "allowedTools" to draft.allowedTools.take(12),
-                    "allowedPermissions" to draft.allowedPermissions.take(16),
-                    "requireHumanApproval" to draft.requireHumanApproval,
-                    "allowBotToBotComms" to draft.allowBotToBotComms,
-                    "maxExecutionSeconds" to draft.maxExecutionSeconds.coerceIn(5, 300).toLong(),
-                    "maxRetries" to draft.maxRetries.coerceIn(0, 5).toLong(),
-                    "cpuLimitUnits" to draft.cpuLimitUnits.coerceIn(1, 16).toLong(),
-                    "memoryLimitMb" to draft.memoryLimitMb.coerceIn(128, 8192).toLong(),
-                    "tokenBudgetMonthly" to draft.tokenBudgetMonthly.coerceIn(1000, 10_000_000).toLong(),
-                    "maxConcurrentTasks" to draft.maxConcurrentTasks.coerceIn(1, 10).toLong(),
-                    "storageLimitMb" to draft.storageLimitMb.coerceIn(10, 1024).toLong(),
-                    "networkPolicy" to draft.networkPolicy.name,
-                    "riskLevel" to validation.riskLevel.name,
-                    "lifecycleState" to AgentLifecycleState.CONFIGURED.name,
-                    "requestedState" to "NONE",
-                    "assignedWorkerId" to "",
-                    "workerHealth" to "UNKNOWN",
-                    "currentTaskId" to "",
-                    "lastHeartbeatAt" to null,
-                    "runtimeSource" to RuntimeSource.BACKEND_WORKER_REQUIRED.name,
-                    "runtimeVersion" to "3.0.0",
-                    "region" to draft.region.name,
-                    "tasksCompleted" to 0L,
-                    "failedTasks" to 0L,
-                    "tokensUsed" to 0L,
-                    "lastLatencyMs" to 0L,
-                    "createdAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
-            Result.success(docRef.id)
+            if (!backendClient.isConfigured) {
+                return Result.failure(IllegalStateException("Backend is required for agent creation; direct Firestore fallback is disabled."))
+            }
+            val idToken = fetchIdTokenOrNull()
+                ?: return Result.failure(IllegalStateException("Missing auth token for backend agent creation."))
+            val payload = JSONObject().apply {
+                put("name", draft.name.trim().take(80))
+                put("description", draft.description.trim().take(500))
+                put("category", draft.category.name)
+                put("language", draft.language.name)
+                put("primaryModel", draft.primaryModel.trim().take(64))
+                put("fallbackModel", draft.fallbackModel.trim().take(64))
+                put("thinkingLevel", draft.thinkingLevel.name)
+                put("systemPrompt", draft.systemPrompt.trim().take(2500))
+                put("behavioralRules", draft.behavioralRules.trim().take(1500))
+                put("responseTone", draft.responseTone.name)
+                put("memoryShortTermEnabled", draft.memoryShortTermEnabled)
+                put("memoryLongTermEnabled", draft.memoryLongTermEnabled)
+                put("memoryRetentionDays", draft.memoryRetentionDays.coerceIn(1, 365))
+                put("allowedTools", org.json.JSONArray(draft.allowedTools.take(12)))
+                put("allowedPermissions", org.json.JSONArray(draft.allowedPermissions.take(16)))
+                put("requireHumanApproval", draft.requireHumanApproval)
+                put("allowBotToBotComms", draft.allowBotToBotComms)
+                put("maxExecutionSeconds", draft.maxExecutionSeconds.coerceIn(5, 300))
+                put("maxRetries", draft.maxRetries.coerceIn(0, 5))
+                put("maxConcurrentTasks", draft.maxConcurrentTasks.coerceIn(1, 10))
+                put("tokenBudgetMonthly", draft.tokenBudgetMonthly.coerceIn(1000, 10_000_000))
+                put("region", draft.region.name)
+            }
+            val response = backendClient.postJson(
+                path = "/v1/agents",
+                idToken = idToken,
+                payload = payload,
+                idempotencyKey = BotMessageValidator.newIdempotencyKey()
+            )
+            response.map { apiResponse ->
+                JSONObject(apiResponse.body).optJSONObject("agent")?.optString("id")
+                    ?.takeIf { it.isNotBlank() }
+                    ?: throw IllegalStateException("Backend response did not contain an agent ID.")
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.CREATE, docPath)
             Result.failure(e)
         }
     }
@@ -265,60 +246,31 @@ class BotiRepository(
         action: AgentCommandAction,
         targetTaskId: String? = null
     ): Result<String> {
-        val path = "users/$userId/agents/${agent.id}/commands"
         return try {
-            val uid = requireUserId(userId)
-            val corrId = BotMessageValidator.newCorrelationId()
-            val idemKey = BotMessageValidator.newIdempotencyKey()
-            val agentRef = db.collection("users").document(uid).collection("agents").document(agent.id)
-
-            // Record immutable PENDING command intent
-            val cmdRef = agentRef.collection("commands").document()
-            cmdRef.set(
-                buildMap {
-                    put("userId", uid)
-                    put("agentId", agent.id)
-                    put("action", action.name)
-                    put("status", "PENDING")
-                    put("correlationId", corrId)
-                    put("idempotencyKey", idemKey)
-                    if (!targetTaskId.isNullOrBlank()) put("targetTaskId", targetTaskId.take(128))
-                    put("createdAt", FieldValue.serverTimestamp())
-                }
-            ).await()
-
-            // Update requestedState ONLY (authoritative lifecycleState remains locked to backend)
-            if (action != AgentCommandAction.CANCEL_TASK) {
-                agentRef.update(
-                    mapOf(
-                        "requestedState" to action.name,
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                ).await()
+            requireUserId(userId)
+            if (!backendClient.isConfigured) {
+                return Result.failure(IllegalStateException("Backend is required for agent commands; direct Firestore fallback is disabled."))
             }
-
-            // Forward to backend control plane when configured
-            if (backendClient.isConfigured) {
-                val idToken = fetchIdTokenOrNull()
-                    ?: return Result.failure(IllegalStateException("Missing auth token for backend command."))
-                val payload = JSONObject().apply {
-                    put("action", action.name)
-                    if (!targetTaskId.isNullOrBlank()) put("targetTaskId", targetTaskId)
-                }
-                val apiRes = backendClient.postJson(
-                    path = "/v1/agents/${agent.id}/commands",
-                    idToken = idToken,
-                    payload = payload,
-                    idempotencyKey = idemKey
-                )
-                if (apiRes.isFailure) return apiRes.map { cmdRef.id }
+            val idToken = fetchIdTokenOrNull()
+                ?: return Result.failure(IllegalStateException("Missing auth token for backend command."))
+            val idempotencyKey = BotMessageValidator.newIdempotencyKey()
+            val payload = JSONObject().apply {
+                put("action", action.name)
+                if (!targetTaskId.isNullOrBlank()) put("targetTaskId", targetTaskId.take(128))
             }
-
-            Result.success(cmdRef.id)
+            backendClient.postJson(
+                path = "/v1/agents/${agent.id}/commands",
+                idToken = idToken,
+                payload = payload,
+                idempotencyKey = idempotencyKey
+            ).map { apiResponse ->
+                JSONObject(apiResponse.body).optJSONObject("command")?.optString("id")
+                    ?.takeIf { it.isNotBlank() }
+                    ?: throw IllegalStateException("Backend response did not contain a command ID.")
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.CREATE, path)
             Result.failure(e)
         }
     }
@@ -466,66 +418,36 @@ class BotiRepository(
         correlationId: String = BotMessageValidator.newCorrelationId(),
         idempotencyKey: String = BotMessageValidator.newIdempotencyKey()
     ): Result<String> {
-        var path = "users/$userId/agents/${agent.id}/tasks"
         return try {
-            val uid = requireUserId(userId)
+            requireUserId(userId)
             val cleanTitle = title.trim().take(120).ifBlank { "Task" }
             val cleanPrompt = promptInput.trim().take(4000)
             require(cleanPrompt.length >= 2) { "Task prompt must be at least 2 characters." }
-
-            if (backendClient.isConfigured) {
-                val idToken = fetchIdTokenOrNull()
-                    ?: return Result.failure(IllegalStateException("Missing auth token for backend task enqueue."))
-                val payload = JSONObject().apply {
-                    put("title", cleanTitle)
-                    put("promptInput", cleanPrompt)
-                    put("priority", priority.coerceIn(1, 10))
-                    put("idempotencyKey", idempotencyKey)
-                }
-                val res = backendClient.postJson(
-                    path = "/v1/agents/${agent.id}/tasks",
-                    idToken = idToken,
-                    payload = payload,
-                    idempotencyKey = idempotencyKey
-                )
-                return res.map { apiResp ->
-                    val json = JSONObject(apiResp.body)
-                    json.optJSONObject("task")?.optString("id").orEmpty().ifBlank { idempotencyKey }
-                }
+            if (!backendClient.isConfigured) {
+                return Result.failure(IllegalStateException("Backend is required for task execution; Firestore queue fallback is disabled."))
             }
-
-            val ref = db.collection("users").document(uid).collection("agents").document(agent.id)
-                .collection("tasks").document()
-            path = ref.path
-            ref.set(
-                mapOf(
-                    "userId" to uid,
-                    "agentId" to agent.id,
-                    "title" to cleanTitle,
-                    "promptInput" to cleanPrompt,
-                    "status" to AgentTaskStatus.QUEUED.name,
-                    "priority" to priority.coerceIn(1, 10).toLong(),
-                    "planSummary" to "",
-                    "resultOutput" to "",
-                    "errorMessage" to "",
-                    "retryCount" to 0L,
-                    "maxRetries" to agent.maxRetries.coerceIn(0L, 5L),
-                    "measuredLatencyMs" to 0L,
-                    "estimatedTokens" to 0L,
-                    "assignedWorkerId" to "",
-                    "leaseExpiresAt" to null,
-                    "correlationId" to correlationId,
-                    "idempotencyKey" to idempotencyKey,
-                    "measurementSource" to "PENDING_WORKER",
-                    "createdAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
-            Result.success(ref.id)
+            val idToken = fetchIdTokenOrNull()
+                ?: return Result.failure(IllegalStateException("Missing auth token for backend task enqueue."))
+            val payload = JSONObject().apply {
+                put("title", cleanTitle)
+                put("promptInput", cleanPrompt)
+                put("priority", priority.coerceIn(1, 10))
+                put("idempotencyKey", idempotencyKey)
+                put("correlationId", correlationId)
+            }
+            backendClient.postJson(
+                path = "/v1/agents/${agent.id}/tasks",
+                idToken = idToken,
+                payload = payload,
+                idempotencyKey = idempotencyKey
+            ).map { apiResponse ->
+                JSONObject(apiResponse.body).optJSONObject("task")?.optString("id")
+                    ?.takeIf { it.isNotBlank() }
+                    ?: throw IllegalStateException("Backend response did not contain a task ID.")
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.CREATE, path)
             Result.failure(e)
         }
     }

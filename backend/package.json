@@ -10,9 +10,13 @@
   "scripts": {
     "start": "node src/index.mjs",
     "test": "node --test tests/*.test.mjs",
-    "lint": "node --check src/index.mjs && node --check src/api/server.mjs && node --check src/queues/durableQueue.mjs && node --check src/workers/workerRuntime.mjs && node --check src/agents/lifecycle.mjs && node --check src/agents/agentService.mjs && node --check src/agents/quotaManager.mjs && node --check src/auth/tokenVerifier.mjs && node --check src/security/memoryCrypto.mjs && node --check src/security/validation.mjs && node --check src/security/rateLimiter.mjs && node --check src/audit/auditService.mjs && node --check src/telemetry/telemetryService.mjs"
+    "lint": "node --check src/index.mjs && node --check src/api/server.mjs && node --check src/queues/durableQueue.mjs && node --check src/workers/workerRuntime.mjs && node --check src/workers/worker.mjs && node --check src/agents/lifecycle.mjs && node --check src/agents/agentService.mjs && node --check src/agents/quotaManager.mjs && node --check src/auth/tokenVerifier.mjs && node --check src/security/memoryCrypto.mjs && node --check src/security/validation.mjs && node --check src/security/rateLimiter.mjs && node --check src/audit/auditService.mjs && node --check src/telemetry/telemetryService.mjs",
+    "worker": "node src/workers/worker.mjs"
   },
   "optionalDependencies": {
     "firebase-admin": "^13.0.0"
+  },
+  "dependencies": {
+    "@google/genai": "^1.30.0"
   }
 }

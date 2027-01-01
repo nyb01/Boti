@@ -57,6 +57,28 @@ export class InMemoryStore {
     }
   }
 
+  async claimTaskAtomic({ taskId, workerId, leaseToken, leaseExpiresAtMs, now, maxConcurrentTasks = 2 }) {
+    const snapshot = this.tasks.get(taskId);
+    if (!snapshot) return null;
+    const lockKey = `agent:${snapshot.userId}:${snapshot.agentId}`;
+    return this.runExclusive(lockKey, async () => {
+      const task = this.tasks.get(taskId);
+      if (!task || task.status !== 'QUEUED' ||
+          (task.nextAttemptAtMs || 0) > now ||
+          (task.expiresAtMs && task.expiresAtMs <= now)) return null;
+      const active = [...this.tasks.values()].filter((item) =>
+        item.userId === task.userId && item.agentId === task.agentId &&
+        (item.status === 'CLAIMED' || item.status === 'RUNNING'));
+      if (active.length >= Math.min(10, Math.max(1, maxConcurrentTasks))) return null;
+      const claimed = {
+        ...task, status: 'CLAIMED', assignedWorkerId: workerId,
+        leaseToken, leaseExpiresAtMs, updatedAtMs: now
+      };
+      this.tasks.set(taskId, structuredClone(claimed));
+      return structuredClone(claimed);
+    });
+  }
+
   async saveTask(task) {
     this.tasks.set(task.id, structuredClone(task));
     return structuredClone(task);

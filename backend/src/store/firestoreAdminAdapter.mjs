@@ -14,8 +14,56 @@ export async function createFirestoreAdminResources({ projectId, databaseId }) {
 
   const store = {
     async runExclusive(_key, fn) {
-      // Production multi-instance atomic claims must run inside db.runTransaction.
+      // This method is intentionally not used for cross-instance correctness.
+      // Critical queue mutations must use the transaction-backed methods below.
       return fn();
+    },
+    async claimTaskAtomic({ taskId, workerId, leaseToken, leaseExpiresAtMs, now, maxConcurrentTasks = 2 }) {
+      const taskRef = db.collection('taskQueue').doc(taskId);
+      return db.runTransaction(async (tx) => {
+        const taskSnap = await tx.get(taskRef);
+        if (!taskSnap.exists) return null;
+        const task = { id: taskSnap.id, ...taskSnap.data() };
+        if (task.status !== 'QUEUED' || (task.nextAttemptAtMs || 0) > now || (task.expiresAtMs && task.expiresAtMs <= now)) return null;
+        const lockId = Buffer.from(`${task.userId}:${task.agentId}`).toString('base64url');
+        const lockRef = db.collection('agentTaskLocks').doc(lockId);
+        const lockSnap = await tx.get(lockRef);
+        const lock = lockSnap.exists ? lockSnap.data() : {};
+        const activeTaskIds = Array.isArray(lock.activeTaskIds) ? lock.activeTaskIds : [];
+        if (activeTaskIds.length >= Math.min(10, Math.max(1, maxConcurrentTasks))) return null;
+        const claimed = {
+          ...task,
+          status: 'CLAIMED',
+          assignedWorkerId: workerId,
+          leaseToken,
+          leaseExpiresAtMs,
+          updatedAtMs: now
+        };
+        tx.set(taskRef, claimed);
+        tx.set(lockRef, {
+          userId: task.userId,
+          agentId: task.agentId,
+          activeTaskIds: [...new Set([...activeTaskIds, taskId])],
+          updatedAtMs: now
+        }, { merge: true });
+        const mirrorRef = db.collection('users').doc(task.userId).collection('agents').doc(task.agentId).collection('tasks').doc(taskId);
+        tx.set(mirrorRef, claimed, { merge: true });
+        return claimed;
+      });
+    },
+    async releaseTaskSlotAtomic({ taskId, userId, agentId, now = Date.now() }) {
+      const lockId = Buffer.from(`${userId}:${agentId}`).toString('base64url');
+      const lockRef = db.collection('agentTaskLocks').doc(lockId);
+      await db.runTransaction(async (tx) => {
+        const snap = await tx.get(lockRef);
+        if (!snap.exists) return;
+        const activeTaskIds = Array.isArray(snap.data().activeTaskIds) ? snap.data().activeTaskIds : [];
+        tx.set(lockRef, {
+          ...snap.data(),
+          activeTaskIds: activeTaskIds.filter((id) => id !== taskId),
+          updatedAtMs: now
+        });
+      });
     },
     async saveAgent(agent) {
       await db.collection('users').doc(agent.userId).collection('agents').doc(agent.id).set(agent, { merge: true });
