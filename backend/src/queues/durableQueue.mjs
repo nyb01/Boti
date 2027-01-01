@@ -455,6 +455,11 @@ export class DurableTaskQueue {
       err.statusCode = 409;
       throw err;
     }
+    if (task.leaseExpiresAtMs && task.leaseExpiresAtMs <= this.nowFn()) {
+      const err = new Error('Worker lease has expired');
+      err.statusCode = 409;
+      throw err;
+    }
     return task;
   }
 
