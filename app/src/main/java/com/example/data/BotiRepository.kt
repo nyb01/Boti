@@ -436,7 +436,7 @@ class BotiRepository(
                 put("correlationId", correlationId)
             }
             backendClient.postJson(
-                path = "/v1/agents/\${agent.id}/tasks",
+                path = "/v1/agents/${agent.id}/tasks",
                 idToken = idToken,
                 payload = payload,
                 idempotencyKey = idempotencyKey
